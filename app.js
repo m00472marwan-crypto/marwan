@@ -283,19 +283,29 @@ function cleanOCRTitle(text){
 function titleCandidate(lines,width,height){
  const ui=/^(?:google(?: classroom)?|classroom|stream|classwork|people|grades|home|calendar|gemini|enrolled|to.?do|your work|private comments|class comments|add comment|add or create|mark as done|turn in|assigned|missing|instructions|points|due|https?|www\.)\b/i;
  const meta=/\b(?:points?|quarter|edited|formal test|due|posted|created)\b|[|•]/i;
+ const browser=/\b(?:prayer\s+times?|bookmarks?|youtube|canva|chatgpt|gmail|translate|inbox|new tab|search|webapp)\b|(?:\.com|\.app|\.org|\.net)(?:\b|\/)/i;
  const landscape=width>height*1.1;
+ // The Classroom breadcrumb sits below the browser toolbar and above the task.
+ const crumb=lines.filter(l=>/\bclassroom\b/i.test(l.text)&&!/google\.com|https?:|\/|[|]/i.test(l.text)
+  &&l.x<width*.45&&l.y<height*.42).sort((a,b)=>b.y-a.y)[0];
+ const top=crumb?Math.max(crumb.bottom+2,height*.07):height*(landscape?.18:.10);
+ const bottom=crumb?Math.min(height*.68,crumb.y+height*.30):height*.58;
  const candidates=lines.filter(l=>{
   const t=cleanOCRTitle(l.text);
-  if(l.confidence<45||t.length<3||!/\p{L}/u.test(t)||ui.test(t)||meta.test(t)||/classroom\.google|[<>]/i.test(t))return false;
-  if(l.y<height*.09||l.y>height*.62)return false;
-  if(landscape&&(l.x<width*.24||l.x>width*.73||l.right>width*.86))return false;
+  if(l.confidence<48||t.length<3||!/\p{L}/u.test(t)||ui.test(t)||meta.test(t)||browser.test(t)||/[<>]/.test(t))return false;
+  if(l.y<top||l.y>bottom)return false;
+  if(landscape&&(l.x<width*.24||l.x>width*.70||l.right>width*.87))return false;
   return true;
  });
  if(!candidates.length)return null;
- // Headings are usually larger than the author and assignment details below them.
- const ranked=candidates.map(l=>({line:l,score:l.height/height*1100+Math.min(l.confidence,95)*.12-Math.max(0,l.y/height-.28)*75}));
- ranked.sort((a,b)=>b.score-a.score);
+ const ranked=candidates.map(l=>{
+  const distance=crumb?Math.max(0,l.y-crumb.bottom)/height:0;
+  const details=lines.some(m=>m.y>=l.bottom&&m.y-l.bottom<l.height*5&&Math.abs(m.x-l.x)<l.height*2&&meta.test(m.text));
+  return {line:l,score:l.height/height*950+Math.min(l.confidence,95)*.10-distance*80+(details?12:0)};
+ }).sort((a,b)=>b.score-a.score);
  const best=ranked[0].line;
+ // Avoid guessing from small navigation or bookmark text when no heading is clear.
+ if(landscape&&best.height<height*.012)return null;
  const similar=l=>Math.abs(l.x-best.x)<best.height*1.2&&l.height>best.height*.75&&l.height<best.height*1.35;
  const after=candidates.filter(l=>l!==best&&l.y>=best.bottom-best.height*.2&&l.y-best.bottom<best.height*.85&&similar(l)).sort((a,b)=>a.y-b.y)[0];
  const before=candidates.filter(l=>l!==best&&l.bottom<=best.y+best.height*.2&&best.y-l.bottom<best.height*.85&&similar(l)).sort((a,b)=>b.bottom-a.bottom)[0];
@@ -401,9 +411,9 @@ function contrastCrop(canvas){
  ctx.putImageData(pixels,0,0);return copy;
 }
 function showSuggestion(raw,lines,title='',details={}){
- const due=details.due||'',type=details.type||'Assignment',subject=suggestedSubject(details.course);
+ const due=details.due||'',type=details.type??'',subject=suggestedSubject(details.course);
  const note=subject==='General'?'Choose the subject if the course could not be matched. ':'';
- $('#scan-result').innerHTML='<form id="scan-form"><label>Task name<input name="title" required maxlength="90" value="'+esc(title.slice(0,90))+'" placeholder="Enter the assignment title"></label><label>Type<select name="type">'+typeOptions(type)+'</select></label><label>Subject<select name="subject">'+[...new Set(['General',...subjects])].map(s=>'<option '+(s===subject?'selected':'')+'>'+esc(s)+'</option>').join('')+'</select></label><label>Due date<input name="due" type="date" required value="'+esc(due)+'"></label><p class="muted scan-review">'+note+'Check all four fields against the screenshot before saving. Dates without a readable year use the next occurrence. Check the year before saving.</p><details><summary>Read extracted text</summary><textarea readonly>'+esc(raw)+'</textarea></details><div class="dialog-actions"><button class="primary" type="submit">Add to planner</button></div></form>';
+ $('#scan-result').innerHTML='<form id="scan-form"><label>Task name<input name="title" required maxlength="90" value="'+esc(title.slice(0,90))+'" placeholder="Enter the assignment title"></label><label>Type<select name="type" required>'+(!type?'<option value="" selected>Choose a type</option>':'')+typeOptions(type)+'</select></label><label>Subject<select name="subject">'+[...new Set(['General',...subjects])].map(s=>'<option '+(s===subject?'selected':'')+'>'+esc(s)+'</option>').join('')+'</select></label><label>Due date<input name="due" type="date" required value="'+esc(due)+'"></label><p class="muted scan-review">'+note+'Check all four fields against the screenshot before saving. Dates without a readable year use the next occurrence. Check the year before saving.</p><details><summary>Read extracted text</summary><textarea readonly>'+esc(raw)+'</textarea></details><div class="dialog-actions"><button class="primary" type="submit">Add to planner</button></div></form>';
 }
 function cropHeader(canvas,selection){
  const first=selection.lines[0],crop=document.createElement('canvas');
@@ -475,8 +485,9 @@ async function readScreenshot(file){
   }
   if(version!==scanVersion||!status.isConnected)return;
   if(!selection)due='';
-  const type=suggestedType(title,metadata);
-  status.textContent=title?'Review the suggested details below.':'The title was unclear. Enter it manually and check the other fields.';
+  const evidence=title+' '+metadata;
+  const type=/\b(?:test|exam(?:ination)?|quiz|assessment|midterm|project|portfolio|assignment|homework)\b/i.test(evidence)?suggestedType(title,metadata):'';
+  status.textContent=!title?'The assignment heading was unclear. Enter it manually.':!due?'Title found. Enter the due date from the screenshot.':'Review the suggested details below.';
   showSuggestion(raw,lines,title,{due,type,course});
  }catch(err){if(status.isConnected&&version===scanVersion)status.textContent='Could not read the image. Check your connection and try again.'}
  finally{if(worker){try{await worker.terminate()}catch(err){}}}
