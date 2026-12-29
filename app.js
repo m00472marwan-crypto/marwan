@@ -146,10 +146,14 @@ document.addEventListener('submit',e=>{
  }catch(err){toast('Invalid assignment JSON. Check the format.')}
 });
 
-let scanVersion=0;
+let scanVersion=0,scanPreviewUrl='';
+function clearScanPreview(){
+ if(scanPreviewUrl){URL.revokeObjectURL(scanPreviewUrl);scanPreviewUrl=''}
+}
 function openScreenshot(){
- scanVersion++;
- modal('Screenshot assistant','<p class="muted">Choose a screenshot of a Classroom assignment. Review the suggested details before saving.</p><label>Assignment screenshot<input id="scan-file" type="file" accept="image/*"></label><p id="scan-status" class="muted" role="status">The image is read in your browser.</p><div id="scan-result"></div>');
+ scanVersion++;clearScanPreview();
+ modal('Screenshot assistant','<p class="muted">Paste a Classroom screenshot, then review the suggested task.</p><div id="scan-paste" class="scan-paste" tabindex="0" role="region" aria-label="Paste screenshot area"><strong>Paste screenshot here</strong><span>Press ⌘V on Mac or Ctrl+V on Windows</span><small>You can also drop an image here.</small></div><label class="scan-file-label">Or choose an image<input id="scan-file" type="file" accept="image/*"></label><img id="scan-preview" class="scan-preview" alt="Screenshot preview" hidden><p id="scan-status" class="muted" role="status">The image is read in your browser.</p><div id="scan-result"></div>');
+ $('#scan-paste').focus();
 }
 function loadOCR(){
  if(window.Tesseract)return Promise.resolve(window.Tesseract);
@@ -178,23 +182,49 @@ function showSuggestion(raw){
  const test=/\b(test|exam|quiz|assessment|midterm|final)\b/i.test(raw);
  $('#scan-result').innerHTML='<form id="scan-form"><label>Task name<input name="title" required maxlength="90" value="'+esc(title.slice(0,90))+'"></label><label>Type<select name="type"><option '+(!test?'selected':'')+'>Assignment</option><option '+(test?'selected':'')+'>Test</option></select></label><label>Subject<select name="subject">'+[...new Set([...subjects,'General'])].map(s=>'<option>'+esc(s)+'</option>').join('')+'</select></label><label>Due date<input name="due" type="date" required value="'+esc(due)+'"></label><details><summary>Read extracted text</summary><textarea readonly>'+esc(raw)+'</textarea></details><div class="dialog-actions"><button class="primary" type="submit">Add to planner</button></div></form>';
 }
-document.addEventListener('change',async e=>{
- if(e.target.id!=='scan-file')return;
- const file=e.target.files[0];if(!file)return;
+async function readScreenshot(file){
+ if(!file||!$('#scan-status')||!$('#modal').open)return;
  if(!file.type.startsWith('image/')){toast('Choose an image');return}
- const version=++scanVersion,status=$('#scan-status');
+ const version=++scanVersion,status=$('#scan-status'),preview=$('#scan-preview');
+ clearScanPreview();scanPreviewUrl=URL.createObjectURL(file);
+ preview.src=scanPreviewUrl;preview.hidden=false;
  $('#scan-result').innerHTML='';status.textContent='Loading image reader…';
  let worker;
  try{
   const engine=await loadOCR();
+  if(version!==scanVersion||!status.isConnected)return;
   worker=await engine.createWorker('eng+ara',1,{logger:m=>{if(version===scanVersion&&status.isConnected&&m.status==='recognizing text')status.textContent='Reading screenshot · '+Math.round(m.progress*100)+'%'}});
+  if(version!==scanVersion||!status.isConnected)return;
   const result=await worker.recognize(file);
   if(version!==scanVersion||!status.isConnected)return;
   const raw=result.data.text.trim();
   status.textContent=raw?'Review the suggested details below.':'No text found. Try a clearer screenshot.';
   if(raw)showSuggestion(raw);
  }catch(err){if(status.isConnected&&version===scanVersion)status.textContent='Could not read the image. Check your connection and try again.'}
- finally{if(worker)await worker.terminate()}
+ finally{if(worker){try{await worker.terminate()}catch(err){}}}
+}
+document.addEventListener('change',e=>{
+ if(e.target.id!=='scan-file')return;
+ const file=e.target.files[0];e.target.value='';if(file)readScreenshot(file);
+});
+document.addEventListener('paste',e=>{
+ if(!$('#modal').open||!$('#scan-paste'))return;
+ const item=[...(e.clipboardData?.items||[])].find(i=>i.kind==='file'&&i.type.startsWith('image/'));
+ const file=item?.getAsFile();
+ if(file){e.preventDefault();readScreenshot(file)}
+});
+document.addEventListener('dragover',e=>{
+ const zone=e.target.closest?.('#scan-paste');if(!zone)return;
+ if([...(e.dataTransfer?.types||[])].includes('Files')){e.preventDefault();zone.classList.add('dragging')}
+});
+document.addEventListener('dragleave',e=>{
+ const zone=e.target.closest?.('#scan-paste');if(zone&&!zone.contains(e.relatedTarget))zone.classList.remove('dragging');
+});
+document.addEventListener('drop',e=>{
+ const zone=e.target.closest?.('#scan-paste');if(!zone)return;
+ e.preventDefault();zone.classList.remove('dragging');
+ const file=[...(e.dataTransfer?.files||[])].find(f=>f.type.startsWith('image/'));
+ if(file)readScreenshot(file);else toast('Drop an image file');
 });
 document.addEventListener('submit',e=>{
  if(e.target.id!=='scan-form')return;e.preventDefault();
@@ -203,7 +233,7 @@ document.addEventListener('submit',e=>{
  tasks.push({id:crypto.randomUUID(),title,subject:f.get('subject'),due:f.get('due'),done:false,possibleTest:f.get('type')==='Test'});
  save();$('#modal').close();render();toast('Added to your planner');
 });
-$('#modal').addEventListener('close',()=>{scanVersion++});
+$('#modal').addEventListener('close',()=>{scanVersion++;clearScanPreview()});
 
 function syncNav(){
  const nav=$('nav'),active=nav.querySelector('.selected'),indicator=nav.querySelector('.nav-indicator');
