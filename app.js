@@ -99,8 +99,14 @@ function modal(title,body){$('#modal-content').innerHTML='<div class="dialog-hea
 let lastSubjects='';
 function subjectList(){const key=JSON.stringify(subjects);if(key===lastSubjects)return;lastSubjects=key;$('#subjects').innerHTML=subjects.map((s,i)=>'<button class="subject" data-subject="'+i+'"><i class="dot" style="background:'+palette[i%palette.length]+'"></i>'+esc(s)+'</button>').join('')}
 function go(p){page=p;subjectFilter='';selected='';filter='All';render();window.scrollTo({top:0,behavior:'auto'})}
-function addTask(id=null,date=today()){editing=id;const t=tasks.find(x=>x.id===id);modal(t?'Edit task':'Add a task','<form id="task-form"><label>Task name<input name="title" required maxlength="90" value="'+esc(t?.title||'')+'" placeholder="e.g. Review biology notes"></label><label>Subject<select name="subject">'+[...new Set([...subjects,'General',...(t?[t.subject]:[])])].map(s=>'<option '+((t?.subject||subjects[0])===s?'selected':'')+'>'+esc(s)+'</option>').join('')+'</select></label><label>Due date<input type="date" name="due" required value="'+esc(t?.due||date)+'"></label><button class="primary" type="submit">'+(t?'Save changes':'Add task')+'</button>'+(t?'<button type="button" class="secondary" id="delete-task">Delete task</button>':'')+'</form>')}
-function taskRow(t){return '<div class="task '+(t.done?'finished':'')+'"><button class="check '+(t.done?'done':'')+'" data-toggle="'+esc(t.id)+'" aria-label="'+(t.done?'Mark incomplete':'Complete task')+'">'+(t.done?'✓':'')+'</button><div class="task-info"><strong>'+esc(t.title)+'</strong><small>'+esc(t.subject)+(t.possibleTest?' · Possible test':'')+' · '+pretty(t.due)+'</small></div><button class="edit" data-edit="'+esc(t.id)+'" aria-label="Edit '+esc(t.title)+'">Edit</button></div>'}
+const taskTypes=['Assignment','Test','Project'];
+function taskType(t){return taskTypes.includes(t?.type)?t.type:(t?.possibleTest?'Test':'Assignment')}
+function typeOptions(type){return taskTypes.map(v=>'<option '+(v===type?'selected':'')+'>'+v+'</option>').join('')}
+function addTask(id=null,date=today()){
+ editing=id;const t=tasks.find(x=>x.id===id);
+ modal(t?'Edit task':'Add a task','<form id="task-form"><label>Task name<input name="title" required maxlength="90" value="'+esc(t?.title||'')+'" placeholder="e.g. Biology project"></label><label>Type<select name="type">'+typeOptions(taskType(t))+'</select></label><label>Subject<select name="subject">'+[...new Set([...subjects,'General',...(t?[t.subject]:[])])].map(s=>'<option '+((t?.subject||subjects[0])===s?'selected':'')+'>'+esc(s)+'</option>').join('')+'</select></label><label>Due date<input type="date" name="due" required value="'+esc(t?.due||date)+'"></label><button class="primary" type="submit">'+(t?'Save changes':'Add task')+'</button>'+(t?'<button type="button" class="secondary" id="delete-task">Delete task</button>':'')+'</form>');
+}
+function taskRow(t){const type=taskType(t);return '<div class="task '+(t.done?'finished':'')+'"><button class="check '+(t.done?'done':'')+'" data-toggle="'+esc(t.id)+'" aria-label="'+(t.done?'Mark incomplete':'Complete task')+'">'+(t.done?'✓':'')+'</button><div class="task-info"><strong>'+esc(t.title)+'</strong><small>'+esc(t.subject)+(type==='Assignment'?'':' · '+(type==='Test'&&!t.type?'Possible test':type))+' · '+pretty(t.due)+'</small></div><button class="edit" data-edit="'+esc(t.id)+'" aria-label="Edit '+esc(t.title)+'">Edit</button></div>'}
 function taskRows(list){return list.length?list.map(taskRow).join(''):'<div class="empty">No tasks here yet. Add one to get started.</div>'}
 function heading(title,desc,action=true){return '<div class="heading"><div><div class="p18-line"><h1>'+esc(title)+'</h1></div>'+(desc?'<p class="p18-line">'+esc(desc)+'</p>':'')+'</div>'+(action?'<div class="actions"><button class="secondary" data-screenshot>Screenshot assistant</button><button class="primary" data-add>＋ Add task</button></div>':'')+'</div>'}
 function sorted(){return [...tasks].sort((a,b)=>Number(a.done)-Number(b.done)||a.due.localeCompare(b.due))}
@@ -141,7 +147,7 @@ if('themeChoice' in d){setTheme(d.themeChoice);const active=b,pill=$('.theme-ind
 
 if(b.id==='delete-task'&&editing){tasks=tasks.filter(t=>t.id!==editing);save();$('#modal').close();render();toast('Task deleted')}
 });
-document.addEventListener('submit',e=>{if(e.target.id==='task-form'){e.preventDefault();let f=new FormData(e.target),title=String(f.get('title')).trim();if(!title)return;let values={title,subject:f.get('subject'),due:f.get('due')};if(editing){Object.assign(tasks.find(t=>t.id===editing),values)}else{tasks.push({id:crypto.randomUUID(),...values,done:false})}save();$('#modal').close();render();toast(editing?'Task updated':'Task added')}else if(e.target.id==='subject-form'){e.preventDefault();let name=String(new FormData(e.target).get('name')).trim();if(!name)return;if(subjects.some(s=>s.toLowerCase()===name.toLowerCase())){toast('Subject already exists');return}subjects.push(name);save();const fromSettings=!!$('[data-back-settings]');$('#modal').close();render();if(fromSettings)openSettings();toast('Subject added')}});
+document.addEventListener('submit',e=>{if(e.target.id==='task-form'){e.preventDefault();let f=new FormData(e.target),title=String(f.get('title')).trim();if(!title)return;let type=taskTypes.includes(f.get('type'))?f.get('type'):'Assignment';let values={title,subject:f.get('subject'),due:f.get('due'),type,possibleTest:type==='Test'};if(editing){Object.assign(tasks.find(t=>t.id===editing),values)}else{tasks.push({id:crypto.randomUUID(),...values,done:false})}save();$('#modal').close();render();toast(editing?'Task updated':'Task added')}else if(e.target.id==='subject-form'){e.preventDefault();let name=String(new FormData(e.target).get('name')).trim();if(!name)return;if(subjects.some(s=>s.toLowerCase()===name.toLowerCase())){toast('Subject already exists');return}subjects.push(name);save();const fromSettings=!!$('[data-back-settings]');$('#modal').close();render();if(fromSettings)openSettings();toast('Subject added')}});
 render();
 
 
@@ -220,8 +226,8 @@ document.addEventListener('submit',e=>{
    const due=dateKey(date);if(due<today())continue;
    const source='classroom:'+String(item.courseId||'')+':'+String(item.id||item.title+'|'+due);
    if(tasks.some(t=>t.source===source))continue;
-   const possibleTest=/\b(test|exam|quiz|assessment|midterm|final)\b/i.test(item.title+' '+(item.description||''));
-   tasks.push({id:crypto.randomUUID(),title:String(item.title),subject:String(item.courseName||'Classroom'),due,done:false,source,possibleTest});count++;
+   const type=suggestedType(String(item.title),String(item.description||'')),possibleTest=type==='Test';
+   tasks.push({id:crypto.randomUUID(),title:String(item.title),subject:String(item.courseName||'Classroom'),due,done:false,source,type,possibleTest});count++;
   }
   save();$('#modal').close();render();toast(count+' assignments imported');
  }catch(err){toast('Invalid assignment JSON. Check the format.')}
@@ -297,8 +303,10 @@ function titleCandidate(lines,width,height){
  return {lines:heading,text:cleanOCRTitle(heading.map(l=>l.text).join(' ')),confidence:Math.min(...heading.map(l=>l.confidence))};
 }
 function suggestedType(title,metadata){
- const text=metadata+' '+title;
- return /\b(?:formal\s+test|test|exam(?:ination)?|quiz|assessment|midterm|final)\b/i.test(text)?'Test':'Assignment';
+ const text=title+' '+metadata;
+ if(/\b(?:formal\s+test|test|exam(?:ination)?|quiz|assessment|midterm)\b/i.test(text))return 'Test';
+ if(/\b(?:project|portfolio|research\s+project|group\s+project)\b/i.test(text))return 'Project';
+ return 'Assignment';
 }
 function suggestedSubject(course){
  const normalize=s=>String(s||'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
@@ -395,7 +403,7 @@ function contrastCrop(canvas){
 function showSuggestion(raw,lines,title='',details={}){
  const due=details.due||'',type=details.type||'Assignment',subject=suggestedSubject(details.course);
  const note=subject==='General'?'Choose the subject if the course could not be matched. ':'';
- $('#scan-result').innerHTML='<form id="scan-form"><label>Task name<input name="title" required maxlength="90" value="'+esc(title.slice(0,90))+'" placeholder="Enter the assignment title"></label><label>Type<select name="type"><option '+(type==='Assignment'?'selected':'')+'>Assignment</option><option '+(type==='Test'?'selected':'')+'>Test</option></select></label><label>Subject<select name="subject">'+[...new Set(['General',...subjects])].map(s=>'<option '+(s===subject?'selected':'')+'>'+esc(s)+'</option>').join('')+'</select></label><label>Due date<input name="due" type="date" required value="'+esc(due)+'"></label><p class="muted scan-review">'+note+'Check all four fields against the screenshot before saving. Dates without a readable year use the next occurrence. Check the year before saving.</p><details><summary>Read extracted text</summary><textarea readonly>'+esc(raw)+'</textarea></details><div class="dialog-actions"><button class="primary" type="submit">Add to planner</button></div></form>';
+ $('#scan-result').innerHTML='<form id="scan-form"><label>Task name<input name="title" required maxlength="90" value="'+esc(title.slice(0,90))+'" placeholder="Enter the assignment title"></label><label>Type<select name="type">'+typeOptions(type)+'</select></label><label>Subject<select name="subject">'+[...new Set(['General',...subjects])].map(s=>'<option '+(s===subject?'selected':'')+'>'+esc(s)+'</option>').join('')+'</select></label><label>Due date<input name="due" type="date" required value="'+esc(due)+'"></label><p class="muted scan-review">'+note+'Check all four fields against the screenshot before saving. Dates without a readable year use the next occurrence. Check the year before saving.</p><details><summary>Read extracted text</summary><textarea readonly>'+esc(raw)+'</textarea></details><div class="dialog-actions"><button class="primary" type="submit">Add to planner</button></div></form>';
 }
 function cropHeader(canvas,selection){
  const first=selection.lines[0],crop=document.createElement('canvas');
@@ -500,7 +508,7 @@ document.addEventListener('submit',e=>{
  if(e.target.id!=='scan-form')return;e.preventDefault();
  const f=new FormData(e.target),title=String(f.get('title')).trim();
  if(!title)return;
- tasks.push({id:crypto.randomUUID(),title,subject:f.get('subject'),due:f.get('due'),done:false,possibleTest:f.get('type')==='Test'});
+ tasks.push({id:crypto.randomUUID(),title,subject:f.get('subject'),due:f.get('due'),done:false,type:taskTypes.includes(f.get('type'))?f.get('type'):'Assignment',possibleTest:f.get('type')==='Test'});
  save();$('#modal').close();render();toast('Added to your planner');
 });
 $('#modal').addEventListener('close',()=>{scanVersion++;clearScanPreview()});
