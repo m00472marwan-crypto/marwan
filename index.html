@@ -1,43 +1,32 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#f8f7fb" />
-  <title>Marwan — Study planner</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css" />
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#e9eff9"><title>StudyBoard</title>
+<link rel="icon" type="image/svg+xml" href="/icon.svg"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png"><link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <div class="app-shell">
-    <aside class="sidebar">
-      <a class="brand" href="#"><span class="brand-mark">m.</span><span>marwan</span></a>
-      <div class="side-label">WORKSPACE</div>
-      <nav aria-label="Main navigation">
-        <a class="nav-link active" href="#overview"><span class="nav-icon">◫</span>Overview</a>
-        <a class="nav-link" href="#tasks"><span class="nav-icon">✓</span>My tasks <span class="nav-count" id="nav-count">0</span></a>
-        <a class="nav-link" href="#calendar"><span class="nav-icon">▦</span>Calendar</a>
-      </nav>
-      <div class="side-label space-label">YOUR SUBJECTS <button id="add-subject" aria-label="Add subject">+</button></div>
-      <div class="subjects" id="subjects"></div>
-      <div class="sidebar-bottom"><div class="avatar">M</div><div><strong>Marwan</strong><small>Student workspace</small></div><span class="more">···</span></div>
-    </aside>
-
-    <main class="main" id="overview">
-      <header class="topbar"><div class="breadcrumb">Workspace <span>/</span> Overview</div><div class="top-actions"><button class="icon-button" aria-label="Notifications">♧<i></i></button><div class="avatar small">M</div></div></header>
-      <div class="content">
-        <section class="greeting-row"><div><div class="eyebrow" id="date-label"></div><h1>Good afternoon, Marwan <span class="wave">✳</span></h1><p class="subheading">A little progress today goes a long way.</p></div><button class="primary-button" id="open-task"><span>＋</span> Add a task</button></section>
-        <section class="hero-card"><div class="hero-copy"><span class="pill"><span class="spark">✦</span> YOUR STUDY SPACE</span><h2>Make room for<br><em>what matters.</em></h2><p>Keep your classes, deadlines, and small wins in one calm place.</p><button class="hero-button" id="focus-button">Start a focus session <span>↗</span></button></div><div class="orb-wrap" aria-hidden="true"><div class="orb orb-one"></div><div class="orb orb-two"></div><div class="orbit orbit-a"></div><div class="orbit orbit-b"></div><div class="orb-dot"></div></div><div class="hero-foot"><span>YOUR DAY, AT YOUR PACE</span><span>01 — 04</span></div></section>
-        <section class="stats-grid"><article class="stat-card"><div class="stat-top"><span>Due soon</span><span class="stat-icon pink">◷</span></div><strong id="due-soon">0</strong><small>tasks coming up</small></article><article class="stat-card"><div class="stat-top"><span>Completed</span><span class="stat-icon lilac">✓</span></div><strong id="completed">0</strong><small>nice work so far</small></article><article class="stat-card progress-card"><div class="stat-top"><span>This week</span><span class="stat-icon blue">↗</span></div><strong id="week-progress">0%</strong><div class="progress-track"><div id="progress-fill"></div></div><small>of your tasks completed</small></article></section>
-        <section class="lower-grid" id="tasks"><article class="panel task-panel"><div class="panel-heading"><div><div class="eyebrow">STAY ON TRACK</div><h3>Upcoming tasks</h3></div><button class="text-button" id="view-all">View all <span>→</span></button></div><div class="task-list" id="task-list"></div><div class="empty-state" id="empty-state"><div class="empty-icon">✦</div><strong>Clear skies ahead</strong><span>Add a task and it’ll show up here.</span></div></article><article class="panel week-panel" id="calendar"><div class="panel-heading"><div><div class="eyebrow">YOUR RHYTHM</div><h3>This week</h3></div><button class="more-button" aria-label="More options">···</button></div><div class="week-days" id="week-days"></div><div class="week-note"><span class="note-icon">✧</span><div><strong>Keep your pace</strong><span>Small steps add up.</span></div></div><div class="mini-summary"><span>Study time</span><strong>Make it yours <span>↗</span></strong></div></article></section>
-        <footer>Made for steady progress <span>✦</span></footer>
-      </div>
-    </main>
-  </div>
-  <dialog id="task-dialog"><form method="dialog" id="task-form"><button class="close-dialog" aria-label="Close">×</button><div class="eyebrow">NEW TASK</div><h2>What’s on your list?</h2><label>Task name<input name="title" placeholder="e.g. Review chapter 4" required maxlength="90" /></label><div class="form-row"><label>Subject<select name="subject" id="subject-select"></select></label><label>Due date<input name="due" type="date" required /></label></div><div class="dialog-actions"><button type="button" class="cancel-button" id="cancel-task">Cancel</button><button class="primary-button" type="submit">Add task <span>→</span></button></div></form></dialog>
-  <div class="toast" id="toast" role="status"></div>
-  <script src="app.js"></script>
-</body>
-</html>
+<div class="ambient" aria-hidden="true"></div>
+<div class="shell">
+<aside class="sidebar glass"><div class="sidebar-content">
+<a class="brand" href="#home" data-page="home"><span class="logo"><img src="/icon.svg" alt=""></span><span>StudyBoard<small>Marwan's workspace</small></span></a>
+<nav aria-label="Workspace navigation"><span class="nav-indicator" aria-hidden="true"></span>
+<button class="nav selected" data-page="home"><span>◫</span> Home</button>
+<button class="nav" data-page="tasks"><span>☑</span> My tasks</button>
+<button class="nav" data-page="calendar"><span>▦</span> Calendar</button>
+<button class="nav" data-page="focus"><span>◷</span> Focus timer</button>
+</nav>
+<div class="side-heading">SUBJECTS <button id="add-subject" aria-label="Add subject">＋</button></div>
+<div id="subjects"></div>
+<div class="profile"><span class="avatar">M</span><div><strong>Marwan</strong><small>Student workspace</small></div></div>
+</div></aside>
+<main>
+<header class="top"><button class="round" id="sidebar-toggle" aria-label="Toggle sidebar" aria-expanded="true">☰</button><div class="crumb">StudyBoard <span>/</span> <b id="crumb">Overview</b></div><button class="round" id="settings" aria-label="Display settings">⚙</button></header>
+<section id="screen"></section>
+</main>
+</div>
+<dialog id="modal"><div id="modal-content"></div></dialog>
+<div id="toast" role="status"></div>
+<script src="app.js"></script>
+</body></html>
