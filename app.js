@@ -6,12 +6,93 @@ let previousNumbers=[];
 let page='home',filter='All',subjectFilter='',month=new Date(),selected='',editing=null;
 let focusMinutes=read('marwan-focus-minutes',25),seconds=focusMinutes*60,running=false,deadline=0,interval=null;
 document.documentElement.dataset.theme=read('marwan-theme','light');
+// One saved snapshot keeps the planner and its preferences together.
+const plannerKey='studyboard-planner-v1';
+let plannerRevision=0,plannerEdited=false,plannerDBPromise=null;
+function validPlannerState(s){
+ return !!s&&s.version===1&&Number.isFinite(s.updatedAt)&&Array.isArray(s.tasks)&&Array.isArray(s.subjects)
+  &&s.subjects.every(x=>typeof x==='string'&&x.trim().length>0&&x.length<=100)
+  &&s.tasks.every(t=>t&&typeof t.id==='string'&&typeof t.title==='string'&&typeof t.subject==='string'
+   &&typeof t.due==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(t.due)&&!isNaN(new Date(t.due+'T12:00:00')));
+}
+function writeLocal(key,value){
+ try{localStorage.setItem(key,JSON.stringify(value));return true}catch{return false}
+}
+function makePlannerState(){
+ return {version:1,updatedAt:Math.max(Date.now(),plannerRevision+1),tasks,subjects,
+  theme:document.documentElement.dataset.theme,focusMinutes,sidebar:document.body.classList.contains('sidebar-collapsed')};
+}
+function writeLegacyState(s){
+ writeLocal('marwan-tasks',s.tasks);writeLocal('marwan-subjects',s.subjects);
+ if(['light','dark'].includes(s.theme))writeLocal('marwan-theme',s.theme);
+ if(Number.isInteger(s.focusMinutes)&&s.focusMinutes>=1&&s.focusMinutes<=180)writeLocal('marwan-focus-minutes',s.focusMinutes);
+ writeLocal('marwan-sidebar',!!s.sidebar);
+}
+function applyPlannerState(s){
+ if(!validPlannerState(s))return false;
+ tasks=s.tasks;subjects=s.subjects;plannerRevision=s.updatedAt;
+ if(['light','dark'].includes(s.theme))document.documentElement.dataset.theme=s.theme;
+ if(Number.isInteger(s.focusMinutes)&&s.focusMinutes>=1&&s.focusMinutes<=180){
+  focusMinutes=s.focusMinutes;if(!running)seconds=focusMinutes*60;
+ }
+ document.body.classList.toggle('sidebar-collapsed',!!s.sidebar);
+ const toggle=$('#sidebar-toggle');if(toggle)toggle.setAttribute('aria-expanded',String(!s.sidebar));
+ writeLegacyState(s);return true;
+}
+function plannerDB(){
+ if(!plannerDBPromise)plannerDBPromise=new Promise(resolve=>{
+  try{
+   if(!window.indexedDB){resolve(null);return}
+   const req=indexedDB.open('studyboard-saved-planner',1);
+   req.onupgradeneeded=()=>req.result.createObjectStore('planner');
+   req.onsuccess=()=>resolve(req.result);req.onerror=()=>resolve(null);req.onblocked=()=>resolve(null);
+  }catch{resolve(null)}
+ });
+ return plannerDBPromise;
+}
+async function mirrorPlanner(s){
+ const db=await plannerDB();if(!db)return false;
+ return new Promise(resolve=>{
+  try{
+   const tx=db.transaction('planner','readwrite'),store=tx.objectStore('planner'),get=store.get('current');
+   get.onsuccess=()=>{if(!validPlannerState(get.result)||get.result.updatedAt<=s.updatedAt)store.put(s,'current')};
+   tx.oncomplete=()=>resolve(true);tx.onerror=()=>resolve(false);tx.onabort=()=>resolve(false);
+  }catch{resolve(false)}
+ });
+}
+function persistPlanner(){
+ plannerEdited=true;
+ const s=makePlannerState();plannerRevision=s.updatedAt;
+ const localOK=writeLocal(plannerKey,s);writeLegacyState(s);
+ mirrorPlanner(s).then(ok=>{if(!ok&&!localOK)toast('Could not save on this device. Export a backup in Settings.')});
+}
+const savedPlanner=read(plannerKey,null);
+if(validPlannerState(savedPlanner))applyPlannerState(savedPlanner);
+async function recoverPlanner(){
+ const db=await plannerDB();if(!db)return;
+ try{
+  const tx=db.transaction('planner','readonly'),req=tx.objectStore('planner').get('current');
+  req.onsuccess=()=>{
+   const s=req.result;
+   if(!plannerEdited&&validPlannerState(s)&&s.updatedAt>plannerRevision){
+    applyPlannerState(s);writeLocal(plannerKey,s);render();
+   }else if(!validPlannerState(s)){mirrorPlanner(makePlannerState())}
+  };
+ }catch{/* The browser may have disabled local storage. */}
+}
+window.addEventListener('storage',e=>{
+ if(e.key!==plannerKey||!e.newValue)return;
+ try{
+  const s=JSON.parse(e.newValue);
+  if(validPlannerState(s)&&s.updatedAt>plannerRevision){applyPlannerState(s);render();mirrorPlanner(s)}
+ }catch{/* Ignore incomplete data from another tab. */}
+});
 const palette=['#719bd2','#a38ac5','#cf9cb8','#82b2a1','#c39c62'];
 const dateKey=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 const today=()=>dateKey(new Date());
 const dayDate=s=>new Date(s+'T12:00:00');
 const pretty=s=>s===today()?'Today':dayDate(s).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
-function save(){localStorage.setItem('marwan-tasks',JSON.stringify(tasks));localStorage.setItem('marwan-subjects',JSON.stringify(subjects))}
+function save(){persistPlanner()}
 let toastHandle;
 function toast(msg){$('#toast').textContent=msg;$('#toast').classList.add('show');clearTimeout(toastHandle);toastHandle=setTimeout(()=>$('#toast').classList.remove('show'),2400)}
 function modal(title,body){$('#modal-content').innerHTML='<div class="dialog-head"><h2>'+esc(title)+'</h2><button type="button" data-close aria-label="Close">×</button></div>'+body;if(!$('#modal').open)$('#modal').showModal()}
@@ -84,12 +165,12 @@ function animateNumbers(){
  });
 }
 document.addEventListener('change',e=>{
- if(e.target.id==='theme-select'){document.documentElement.dataset.theme=e.target.value;localStorage.setItem('marwan-theme',JSON.stringify(e.target.value))}
+ if(e.target.id==='theme-select'){document.documentElement.dataset.theme=e.target.value;persistPlanner()}
  if(e.target.id==='focus-length'){
   const n=Number(e.target.value);
   if(!Number.isInteger(n)||n<1||n>180){e.target.value=focusMinutes;return}
   focusMinutes=n;running=false;clearInterval(interval);seconds=n*60;
-  localStorage.setItem('marwan-focus-minutes',JSON.stringify(n));render();
+  persistPlanner();render();
  }
 });
 // Update the decorative tilt at most once per frame and only for a mouse.
@@ -433,18 +514,47 @@ function syncNav(){
 function toggleSidebar(){
  const collapsed=document.body.classList.toggle('sidebar-collapsed');
  $('#sidebar-toggle').setAttribute('aria-expanded',String(!collapsed));
- localStorage.setItem('marwan-sidebar',JSON.stringify(collapsed));
+ persistPlanner();
  requestAnimationFrame(syncNav);
 }
 function setTheme(theme){
  if(!['light','dark'].includes(theme))return;
- document.documentElement.dataset.theme=theme;localStorage.setItem('marwan-theme',JSON.stringify(theme));
+ document.documentElement.dataset.theme=theme;persistPlanner();
 }
 function openSettings(){
- modal('Settings','<div class="settings-group"><strong>Appearance</strong><div class="theme-tabs" role="group" aria-label="Theme"><span class="theme-indicator"></span>'+['light','dark'].map(t=>'<button data-theme-choice="'+t+'" aria-pressed="'+(document.documentElement.dataset.theme===t)+'">'+(t==='light'?'Light':'Dark')+'</button>').join('')+'</div></div><div class="settings-group"><strong>Planner</strong><button class="settings-row" data-new-subject>Add subject <span>＋</span></button><button class="settings-row" data-import>Import coursework <span>→</span></button></div><div class="dialog-actions"><button class="primary" data-close>Done</button></div>');
+ modal('Settings','<div class="settings-group"><strong>Appearance</strong><div class="theme-tabs" role="group" aria-label="Theme"><span class="theme-indicator"></span>'+['light','dark'].map(t=>'<button data-theme-choice="'+t+'" aria-pressed="'+(document.documentElement.dataset.theme===t)+'">'+(t==='light'?'Light':'Dark')+'</button>').join('')+'</div></div><div class="settings-group"><strong>Planner</strong><button class="settings-row" data-new-subject>Add subject <span>＋</span></button><button class="settings-row" data-import>Import coursework <span>→</span></button></div><div class="settings-group"><strong>Saved data</strong><p class="muted">Changes are saved on this browser or Dock app. Use a backup to move them to another one.</p><button class="settings-row" data-export-planner>Export backup <span>↓</span></button><button class="settings-row" data-restore-planner>Restore backup <span>↑</span></button></div><div class="dialog-actions"><button class="primary" data-close>Done</button></div>');
  const active=$('.theme-tabs [aria-pressed="true"]'),pill=$('.theme-indicator');
  if(active&&pill){pill.style.width=active.offsetWidth+'px';pill.style.transform='translateX('+active.offsetLeft+'px)'}
 }
+function exportPlanner(){
+ const state=makePlannerState(),blob=new Blob([JSON.stringify(state,null,2)],{type:'application/json'});
+ const url=URL.createObjectURL(blob),a=document.createElement('a');
+ a.href=url;a.download='studyboard-backup-'+today()+'.json';a.click();
+ setTimeout(()=>URL.revokeObjectURL(url),1000);toast('Backup exported');
+}
+function openPlannerRestore(){
+ modal('Restore backup','<p class="muted">Choose a StudyBoard backup. Restoring replaces the tasks and subjects on this device.</p><form id="restore-planner-form"><label>Backup file<input name="backup" type="file" accept=".json,application/json" required></label><button class="primary" type="submit">Review backup</button></form><div class="dialog-actions"><button class="secondary" data-back-settings>← Settings</button></div>');
+}
+let pendingPlannerBackup=null;
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button');if(!b)return;
+ if('exportPlanner' in b.dataset)exportPlanner();
+ if('restorePlanner' in b.dataset)openPlannerRestore();
+ if('confirmPlannerRestore' in b.dataset&&pendingPlannerBackup){
+  const s=pendingPlannerBackup;pendingPlannerBackup=null;
+  applyPlannerState(s);persistPlanner();$('#modal').close();render();toast('Backup restored');
+ }
+});
+document.addEventListener('submit',async e=>{
+ if(e.target.id!=='restore-planner-form')return;e.preventDefault();
+ const file=new FormData(e.target).get('backup');
+ try{
+  if(!file||file.size>10000000)throw Error('Invalid file');
+  const s=JSON.parse(await file.text());if(!validPlannerState(s))throw Error('Invalid backup');
+  pendingPlannerBackup=s;
+  modal('Review backup','<p>This backup contains '+s.tasks.length+' tasks and '+s.subjects.length+' subjects. Restoring will replace the current planner.</p><div class="dialog-actions"><button class="secondary" data-back-settings>Cancel</button><button class="primary" data-confirm-planner-restore>Restore backup</button></div>');
+ }catch{toast('This is not a valid StudyBoard backup.')}
+});
 if(read('marwan-sidebar',false)){document.body.classList.add('sidebar-collapsed');$('#sidebar-toggle').setAttribute('aria-expanded','false')}
 window.addEventListener('resize',syncNav);
 requestAnimationFrame(syncNav);
@@ -485,7 +595,7 @@ function commitWheels(){
  const bounded=Math.max(1,Math.min(180,value));
  if(value!==bounded){String(bounded).padStart(3,'0').split('').forEach((d,i)=>{wheels[i].scrollTop=Number(d)*40;paintWheel(wheels[i])})}
  if(bounded===focusMinutes)return;
- focusMinutes=bounded;localStorage.setItem('marwan-focus-minutes',JSON.stringify(bounded));
+ focusMinutes=bounded;persistPlanner();
  running=false;clearInterval(interval);seconds=bounded*60;
  const timer=$('#timer');if(timer)rollTimer(timer,timerText());
  const toggle=$('[data-timer="toggle"]');if(toggle)toggle.textContent='Start';
@@ -503,3 +613,5 @@ function rollTimer(el,next){
   if(steps)slot.animate([{transform:'translateY(0.35em) scale(.94)',opacity:.25,filter:'none'},{transform:'translateY(-.125em) scale(1.03)',opacity:1,filter:'none',offset:.6},{transform:'none',opacity:1,filter:'none'}],{duration:Math.min(steps*130,650)+740,delay:i*90,easing:'cubic-bezier(.35,-.02,.43,1)'});
  });
 }
+
+recoverPlanner();
