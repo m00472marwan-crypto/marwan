@@ -165,22 +165,128 @@ function loadOCR(){
   document.head.append(script);
  });
 }
+// Read structured OCR lines so browser bars and Classroom navigation do not become titles.
+function ocrLines(tsv){
+ const groups=new Map();
+ for(const row of (tsv||'').split('\n').slice(1)){
+  const c=row.split('\t');if(c.length<12||c[0]!=='5')continue;
+  const word=c.slice(11).join('\t').trim(),conf=Number(c[10]);
+  if(!word||conf<0)continue;
+  const [x,y,w,h]=c.slice(6,10).map(Number),key=c.slice(1,5).join(':');
+  if(![x,y,w,h,conf].every(Number.isFinite))continue;
+  let line=groups.get(key);
+  if(!line){line={words:[],x,y,right:x+w,bottom:y+h,confidence:0};groups.set(key,line)}
+  line.words.push(word);line.x=Math.min(line.x,x);line.y=Math.min(line.y,y);
+  line.right=Math.max(line.right,x+w);line.bottom=Math.max(line.bottom,y+h);line.confidence+=conf;
+ }
+ const sorted=[...groups.values()].map(l=>({...l,text:l.words.join(' '),confidence:l.confidence/l.words.length,height:l.bottom-l.y})).sort((a,b)=>a.y-b.y||a.x-b.x);
+ // Sparse OCR can split a single heading into multiple blocks.
+ const merged=[];
+ for(const l of sorted){
+  const prev=merged.findLast(p=>Math.abs(p.y-l.y)<Math.min(p.height,l.height)*.45&&l.x>=p.right&&l.x-p.right<Math.max(p.height,l.height)*2);
+  if(!prev){merged.push({...l});continue}
+  prev.text+=' '+l.text;prev.right=l.right;prev.bottom=Math.max(prev.bottom,l.bottom);
+  prev.y=Math.min(prev.y,l.y);prev.height=prev.bottom-prev.y;prev.confidence=Math.min(prev.confidence,l.confidence);
+ }
+ return merged;
+}
+function cleanOCRTitle(text){
+ return String(text||'').replace(/^[^\p{L}\p{N}]+|[\s|]+$/gu,'').replace(/\s+/g,' ').trim();
+}
+function titleCandidate(lines,width,height){
+ const ui=/^(?:google(?: classroom)?|classroom|stream|classwork|people|grades|home|calendar|gemini|enrolled|to.?do|your work|private comments|class comments|add comment|add or create|mark as done|turn in|assigned|missing|instructions|points|due|https?|www\.)\b/i;
+ const candidates=lines.filter(l=>{
+  const t=cleanOCRTitle(l.text),words=t.match(/[\p{L}\p{N}]+/gu)||[];
+  if(l.confidence<38||words.length<2||t.length<7||ui.test(t)||/classroom\.google|[|<>]/i.test(t))return false;
+  if(l.y<height*.09||l.y>height*.65)return false;
+  if(width>height*1.15&&(l.x<width*.16||l.x>width*.74||l.right>width*.84))return false;
+  return true;
+ });
+ if(!candidates.length)return null;
+ const ranked=candidates.map(l=>({line:l,score:l.height/height*800+Math.min(l.confidence,95)*.18-Math.max(0,l.y/height-.30)*40}));
+ ranked.sort((a,b)=>b.score-a.score);
+ const best=ranked[0].line;
+ // Titles often wrap. Include both earlier and later lines of the heading.
+ const similar=(a,b)=>Math.abs(a.x-b.x)<Math.max(a.height,b.height)*1.8&&b.height>a.height*.55&&b.height<a.height*1.8;
+ const before=candidates.filter(l=>l!==best&&l.bottom<=best.y+best.height*.3&&best.y-l.bottom<best.height*1.5&&similar(best,l)).sort((a,b)=>b.bottom-a.bottom)[0];
+ const after=candidates.filter(l=>l!==best&&l.y>=best.bottom-best.height*.3&&l.y-best.bottom<best.height*1.5&&similar(best,l)).sort((a,b)=>a.y-b.y)[0];
+ const heading=[before,best,after].filter(Boolean);
+ return {lines:heading,text:cleanOCRTitle(heading.map(l=>l.text).join(' ')),confidence:Math.min(...heading.map(l=>l.confidence))};
+}
 function suggestedDate(text){
+ // Only call this on a line explicitly labelled Due. Never scan URLs or unrelated dates.
  const iso=text.match(/\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b/);
  if(iso){const d=new Date(+iso[1],+iso[2]-1,+iso[3]);if(d.getFullYear()===+iso[1]&&d.getMonth()===+iso[2]-1&&d.getDate()===+iso[3])return dateKey(d)}
- const named=text.match(/\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2}(?:,?\s+20\d{2})?\b/i);
- if(named){let raw=named[0];if(!/20\d{2}/.test(raw))raw+=' '+new Date().getFullYear();let d=new Date(raw);if(!isNaN(d))return dateKey(d)}
- if(/\btomorrow\b/i.test(text)){let d=new Date();d.setDate(d.getDate()+1);return dateKey(d)}
+ const month='(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)';
+ const named=text.match(new RegExp('\\b('+month+')\\s+(\\d{1,2})(?:,?\\s+(20\\d{2}))?\\b','i'))||text.match(new RegExp('\\b(\\d{1,2})\\s+('+month+')(?:,?\\s+(20\\d{2}))?\\b','i'));
+ if(named){
+  const monthFirst=/^[a-z]/i.test(named[1]),m=monthFirst?named[1]:named[2],day=Number(monthFirst?named[2]:named[1]);
+  const year=Number(named[3]||new Date().getFullYear()),d=new Date(m+' '+day+' '+year);
+  if(!isNaN(d)&&d.getDate()===day)return dateKey(d);
+ }
+ if(/\btomorrow\b/i.test(text)){const d=new Date();d.setDate(d.getDate()+1);return dateKey(d)}
  if(/\btoday\b/i.test(text))return today();
  return '';
 }
-function showSuggestion(raw){
- const lines=raw.split(/\n/).map(x=>x.trim()).filter(Boolean);
- const title=lines.find(x=>x.length>3&&!/^(classroom|google|stream|classwork|due|assigned|points|instructions|turn in|your work)/i.test(x))||'';
- const dueLine=lines.find(x=>/\bdue\b/i.test(x))||'';
- const due=suggestedDate(dueLine)||suggestedDate(raw);
- const test=/\b(test|exam|quiz|assessment|midterm|final)\b/i.test(raw);
- $('#scan-result').innerHTML='<form id="scan-form"><label>Task name<input name="title" required maxlength="90" value="'+esc(title.slice(0,90))+'"></label><label>Type<select name="type"><option '+(!test?'selected':'')+'>Assignment</option><option '+(test?'selected':'')+'>Test</option></select></label><label>Subject<select name="subject">'+[...new Set([...subjects,'General'])].map(s=>'<option>'+esc(s)+'</option>').join('')+'</select></label><label>Due date<input name="due" type="date" required value="'+esc(due)+'"></label><details><summary>Read extracted text</summary><textarea readonly>'+esc(raw)+'</textarea></details><div class="dialog-actions"><button class="primary" type="submit">Add to planner</button></div></form>';
+function dueSuggestion(lines){
+ const idx=lines.findIndex(l=>/\bdue(?:\s+(?:date|by|on))?\b/i.test(l.text)&&l.confidence>=35);
+ if(idx<0)return '';
+ const line=lines[idx],same=suggestedDate(line.text.slice(line.text.search(/\bdue\b/i)));
+ if(same)return same;
+ const next=lines[idx+1];
+ if(next&&next.y-line.bottom<line.height*2&&Math.abs(next.x-line.x)<line.height*5)return suggestedDate(next.text);
+ return '';
+}
+function prepareScanImage(image){
+ const w=image.naturalWidth,h=image.naturalHeight;
+ if(!w||!h)throw Error('Image could not be opened');
+ const scale=Math.min(3,Math.max(1,2200/Math.max(w,h)),3200/Math.max(w,h),Math.sqrt(9000000/(w*h)));
+ const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
+ const ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
+ ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(image,0,0,canvas.width,canvas.height);
+ const pixels=ctx.getImageData(0,0,canvas.width,canvas.height),data=pixels.data;
+ let sum=0;for(let i=0;i<data.length;i+=64)sum+=.299*data[i]+.587*data[i+1]+.114*data[i+2];
+ const invert=sum/(data.length/64)<105;
+ for(let i=0;i<data.length;i+=4){
+  let gray=.299*data[i]+.587*data[i+1]+.114*data[i+2];if(invert)gray=255-gray;
+  gray=Math.max(0,Math.min(255,(gray-128)*1.3+128));data[i]=data[i+1]=data[i+2]=gray;
+ }
+ ctx.putImageData(pixels,0,0);return canvas;
+}
+function cropTitle(canvas,selection){
+ const ls=selection.lines,pad=Math.max(12,ls[0].height*.5);
+ const x=Math.max(0,Math.min(...ls.map(l=>l.x))-pad),y=Math.max(0,Math.min(...ls.map(l=>l.y))-pad);
+ const right=Math.min(canvas.width,Math.max(...ls.map(l=>l.right))+pad),bottom=Math.min(canvas.height,Math.max(...ls.map(l=>l.bottom))+pad);
+ const crop=document.createElement('canvas'),scale=Math.min(3,1800/(right-x));
+ crop.width=Math.round((right-x)*scale);crop.height=Math.round((bottom-y)*scale);
+ crop.getContext('2d').drawImage(canvas,x,y,right-x,bottom-y,0,0,crop.width,crop.height);return crop;
+}
+function cropMetadata(canvas,selection){
+ const ls=selection.lines,first=ls[0],last=ls[ls.length-1];
+ const x=Math.max(0,first.x-first.height*.4),y=Math.min(canvas.height,last.bottom+2);
+ const right=Math.min(canvas.width,Math.max(first.right,x+canvas.width*.46));
+ const bottom=Math.min(canvas.height,y+first.height*4);
+ if(right<=x||bottom<=y)return null;
+ const crop=document.createElement('canvas'),scale=Math.min(3,2000/(right-x));
+ crop.width=Math.round((right-x)*scale);crop.height=Math.round((bottom-y)*scale);
+ crop.getContext('2d').drawImage(canvas,x,y,right-x,bottom-y,0,0,crop.width,crop.height);
+ return crop;
+}
+function metadataDue(text){
+ const lines=text.split('\n').map(x=>x.trim()).filter(Boolean);
+ for(let i=0;i<lines.length;i++){
+  const match=lines[i].match(/\bdue(?:\s+(?:date|by|on))?\b(.*)/i);
+  if(!match)continue;
+  const date=suggestedDate(match[1])||suggestedDate(lines[i+1]||'');
+  if(date)return date;
+ }
+ return '';
+}
+function showSuggestion(raw,lines,title='',extraDue=''){
+ const due=dueSuggestion(lines)||extraDue;
+ const test=/\b(test|exam|quiz|assessment|midterm|final)\b/i.test(title);
+ const subject=[...subjects].sort((a,b)=>b.length-a.length).find(s=>s.trim()&&lines.some(l=>l.confidence>=45&&l.text.toLowerCase().includes(s.toLowerCase())))||'General';
+ $('#scan-result').innerHTML='<form id="scan-form"><label>Task name<input name="title" required maxlength="90" value="'+esc(title.slice(0,90))+'" placeholder="Enter the assignment title"></label><label>Type<select name="type"><option '+(!test?'selected':'')+'>Assignment</option><option '+(test?'selected':'')+'>Test</option></select></label><label>Subject<select name="subject">'+[...new Set(['General',...subjects])].map(s=>'<option '+(s===subject?'selected':'')+'>'+esc(s)+'</option>').join('')+'</select></label><label>Due date<input name="due" type="date" required value="'+esc(due)+'"></label><p class="muted scan-review">Check the title, subject and date before saving. Dates without a year use the current year.</p><details><summary>Read extracted text</summary><textarea readonly>'+esc(raw)+'</textarea></details><div class="dialog-actions"><button class="primary" type="submit">Add to planner</button></div></form>';
 }
 async function readScreenshot(file){
  if(!file||!$('#scan-status')||!$('#modal').open)return;
@@ -195,11 +301,37 @@ async function readScreenshot(file){
   if(version!==scanVersion||!status.isConnected)return;
   worker=await engine.createWorker('eng+ara',1,{logger:m=>{if(version===scanVersion&&status.isConnected&&m.status==='recognizing text')status.textContent='Reading screenshot · '+Math.round(m.progress*100)+'%'}});
   if(version!==scanVersion||!status.isConnected)return;
-  const result=await worker.recognize(file);
+  await preview.decode();
+  const canvas=prepareScanImage(preview);
+  await worker.setParameters({tessedit_pageseg_mode:'11',preserve_interword_spaces:'1'});
+  const result=await worker.recognize(canvas,{}, {text:true,tsv:true});
   if(version!==scanVersion||!status.isConnected)return;
-  const raw=result.data.text.trim();
-  status.textContent=raw?'Review the suggested details below.':'No text found. Try a clearer screenshot.';
-  if(raw)showSuggestion(raw);
+  const raw=result.data.text.trim(),lines=ocrLines(result.data.tsv);
+  const selection=titleCandidate(lines,canvas.width,canvas.height);
+  let title=selection&&selection.confidence>=48?selection.text:'';
+  if(title){
+   status.textContent='Checking the assignment title…';
+   try{
+    await worker.setParameters({tessedit_pageseg_mode:selection.lines.length>1?'6':'7'});
+    const refined=await worker.recognize(cropTitle(canvas,selection));
+    const candidate=cleanOCRTitle(refined.data.text);
+    if(refined.data.confidence>=55&&candidate.length>=7&&candidate.length<=120&&candidate.length>=title.length*.8&&!/https?:|classroom\.google/i.test(candidate))title=candidate;
+   }catch(err){/* Keep the first readable title if the second pass fails. */}
+  }
+  let extraDue='';
+  if(selection&&!dueSuggestion(lines)){
+   try{
+    const crop=cropMetadata(canvas,selection);
+    if(crop){
+     await worker.setParameters({tessedit_pageseg_mode:'6'});
+     const meta=await worker.recognize(crop);
+     extraDue=metadataDue(meta.data.text);
+    }
+   }catch(err){/* Leave the date empty when it cannot be read. */}
+  }
+  if(version!==scanVersion||!status.isConnected)return;
+  status.textContent=title?'Review the suggested details below.':'The title was unclear. Enter it manually and check the date.';
+  showSuggestion(raw,lines,title,extraDue);
  }catch(err){if(status.isConnected&&version===scanVersion)status.textContent='Could not read the image. Check your connection and try again.'}
  finally{if(worker){try{await worker.terminate()}catch(err){}}}
 }

@@ -150,3 +150,4 @@ dialog,dialog::backdrop{backdrop-filter:none;-webkit-backdrop-filter:none}
 .scan-preview[hidden]{display:none}
 .nav .nav-icon{display:grid;place-items:center;flex-shrink:0}
 .nav-icon svg{display:block}
+.scan-review{font-size:12px;line-height:1.45}
