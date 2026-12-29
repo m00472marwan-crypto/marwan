@@ -1,0 +1,8 @@
+// Display timer alerts on browsers that require a service worker for notifications.
+self.addEventListener('notificationclick',event=>{
+ event.notification.close();
+ event.waitUntil(clients.matchAll({type:'window',includeUncontrolled:true}).then(windows=>{
+  const existing=windows.find(w=>new URL(w.url).origin===self.location.origin);
+  return existing?existing.focus():clients.openWindow('/');
+ }));
+});
