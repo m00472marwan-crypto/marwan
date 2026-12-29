@@ -1,23 +1,28 @@
 {
   "name": "@m00472marwan-crypto/studyboard",
-  "version": "1.0.0",
-  "description": "A responsive student planner for assignments and focus sessions.",
+  "version": "2.0.0",
+  "description": "A responsive student planner with glass navigation, focus and rest timers, and a screenshot assistant.",
   "repository": {
     "type": "git",
-    "url": "https://github.com/m00472marwan-crypto/marwan.git"
+    "url": "https://github.com/m00472marwan-crypto/study-board.git"
   },
   "license": "UNLICENSED",
   "files": [
     "index.html",
     "styles.css",
+    "redesign.css",
     "app.js",
+    "sw.js",
     "icon.svg",
     "icon-512.png",
     "apple-touch-icon.png",
     "favicon-32.png",
-    "manifest.webmanifest"
+    "manifest.webmanifest",
+    "build-icons.cjs",
+    "vercel.json"
   ],
   "scripts": {
-    "start": "python3 -m http.server 8000"
+    "start": "python3 -m http.server 8000",
+    "build": "node build-icons.cjs"
   }
 }
