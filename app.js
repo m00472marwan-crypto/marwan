@@ -195,23 +195,41 @@ function cleanOCRTitle(text){
 }
 function titleCandidate(lines,width,height){
  const ui=/^(?:google(?: classroom)?|classroom|stream|classwork|people|grades|home|calendar|gemini|enrolled|to.?do|your work|private comments|class comments|add comment|add or create|mark as done|turn in|assigned|missing|instructions|points|due|https?|www\.)\b/i;
+ const meta=/\b(?:points?|quarter|edited|formal test|due|posted|created)\b|[|•]/i;
+ const landscape=width>height*1.1;
  const candidates=lines.filter(l=>{
-  const t=cleanOCRTitle(l.text),words=t.match(/[\p{L}\p{N}]+/gu)||[];
-  if(l.confidence<38||words.length<2||t.length<7||ui.test(t)||/classroom\.google|[|<>]/i.test(t))return false;
-  if(l.y<height*.09||l.y>height*.65)return false;
-  if(width>height*1.15&&(l.x<width*.16||l.x>width*.74||l.right>width*.84))return false;
+  const t=cleanOCRTitle(l.text);
+  if(l.confidence<45||t.length<3||!/\p{L}/u.test(t)||ui.test(t)||meta.test(t)||/classroom\.google|[<>]/i.test(t))return false;
+  if(l.y<height*.09||l.y>height*.62)return false;
+  if(landscape&&(l.x<width*.24||l.x>width*.73||l.right>width*.86))return false;
   return true;
  });
  if(!candidates.length)return null;
- const ranked=candidates.map(l=>({line:l,score:l.height/height*800+Math.min(l.confidence,95)*.18-Math.max(0,l.y/height-.30)*40}));
+ // Headings are usually larger than the author and assignment details below them.
+ const ranked=candidates.map(l=>({line:l,score:l.height/height*1100+Math.min(l.confidence,95)*.12-Math.max(0,l.y/height-.28)*75}));
  ranked.sort((a,b)=>b.score-a.score);
  const best=ranked[0].line;
- // Titles often wrap. Include both earlier and later lines of the heading.
- const similar=(a,b)=>Math.abs(a.x-b.x)<Math.max(a.height,b.height)*1.8&&b.height>a.height*.55&&b.height<a.height*1.8;
- const before=candidates.filter(l=>l!==best&&l.bottom<=best.y+best.height*.3&&best.y-l.bottom<best.height*1.5&&similar(best,l)).sort((a,b)=>b.bottom-a.bottom)[0];
- const after=candidates.filter(l=>l!==best&&l.y>=best.bottom-best.height*.3&&l.y-best.bottom<best.height*1.5&&similar(best,l)).sort((a,b)=>a.y-b.y)[0];
+ const similar=l=>Math.abs(l.x-best.x)<best.height*1.2&&l.height>best.height*.75&&l.height<best.height*1.35;
+ const after=candidates.filter(l=>l!==best&&l.y>=best.bottom-best.height*.2&&l.y-best.bottom<best.height*.85&&similar(l)).sort((a,b)=>a.y-b.y)[0];
+ const before=candidates.filter(l=>l!==best&&l.bottom<=best.y+best.height*.2&&best.y-l.bottom<best.height*.85&&similar(l)).sort((a,b)=>b.bottom-a.bottom)[0];
  const heading=[before,best,after].filter(Boolean);
  return {lines:heading,text:cleanOCRTitle(heading.map(l=>l.text).join(' ')),confidence:Math.min(...heading.map(l=>l.confidence))};
+}
+function suggestedType(title,metadata){
+ const text=metadata+' '+title;
+ return /\b(?:formal\s+test|test|exam(?:ination)?|quiz|assessment|midterm|final)\b/i.test(text)?'Test':'Assignment';
+}
+function suggestedSubject(course){
+ const normalize=s=>String(s||'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+ const name=normalize(course);
+ const stripped=name.replace(/^(?:grade\s+|year\s+|class\s+)?\d{1,2}[a-z]?\s+/i,'')
+  .replace(/\s+20\d{2}(?:\s+20\d{2})?$/,'').trim();
+ return subjects.find(s=>normalize(s)&&[name,stripped].includes(normalize(s)))||'General';
+}
+function courseFromHeader(text){
+ // Only use the Classroom breadcrumb, never the list of courses in the sidebar.
+ const match=text.match(/\bClassroom\s*(?:[>›»/|·:]\s*|\s+)([^\n\r]{1,55})/i);
+ return match?match[1].replace(/\s*[>›»|].*$/,'').trim():'';
 }
 function suggestedDate(text){
  // Only call this on a line explicitly labelled Due. Never scan URLs or unrelated dates.
@@ -221,8 +239,10 @@ function suggestedDate(text){
  const named=text.match(new RegExp('\\b('+month+')\\s+(\\d{1,2})(?:,?\\s+(20\\d{2}))?\\b','i'))||text.match(new RegExp('\\b(\\d{1,2})\\s+('+month+')(?:,?\\s+(20\\d{2}))?\\b','i'));
  if(named){
   const monthFirst=/^[a-z]/i.test(named[1]),m=monthFirst?named[1]:named[2],day=Number(monthFirst?named[2]:named[1]);
-  const year=Number(named[3]||new Date().getFullYear()),d=new Date(m+' '+day+' '+year);
-  if(!isNaN(d)&&d.getDate()===day)return dateKey(d);
+  const now=new Date();
+  let year=Number(named[3]||now.getFullYear()),d=new Date(m+' '+day+' '+year);
+  if(!named[3]&&!isNaN(d)&&dateKey(d)<today()){year++;d=new Date(m+' '+day+' '+year)}
+  if(!isNaN(d)&&d.getDate()===day&&d.getFullYear()===year)return dateKey(d);
  }
  if(/\btomorrow\b/i.test(text)){const d=new Date();d.setDate(d.getDate()+1);return dateKey(d)}
  if(/\btoday\b/i.test(text))return today();
@@ -282,11 +302,29 @@ function metadataDue(text){
  }
  return '';
 }
-function showSuggestion(raw,lines,title='',extraDue=''){
- const due=dueSuggestion(lines)||extraDue;
- const test=/\b(test|exam|quiz|assessment|midterm|final)\b/i.test(title);
- const subject=[...subjects].sort((a,b)=>b.length-a.length).find(s=>s.trim()&&lines.some(l=>l.confidence>=45&&l.text.toLowerCase().includes(s.toLowerCase())))||'General';
- $('#scan-result').innerHTML='<form id="scan-form"><label>Task name<input name="title" required maxlength="90" value="'+esc(title.slice(0,90))+'" placeholder="Enter the assignment title"></label><label>Type<select name="type"><option '+(!test?'selected':'')+'>Assignment</option><option '+(test?'selected':'')+'>Test</option></select></label><label>Subject<select name="subject">'+[...new Set(['General',...subjects])].map(s=>'<option '+(s===subject?'selected':'')+'>'+esc(s)+'</option>').join('')+'</select></label><label>Due date<input name="due" type="date" required value="'+esc(due)+'"></label><p class="muted scan-review">Check the title, subject and date before saving. Dates without a year use the current year.</p><details><summary>Read extracted text</summary><textarea readonly>'+esc(raw)+'</textarea></details><div class="dialog-actions"><button class="primary" type="submit">Add to planner</button></div></form>';
+function contrastCrop(canvas){
+ const copy=document.createElement('canvas');copy.width=canvas.width;copy.height=canvas.height;
+ const ctx=copy.getContext('2d',{willReadFrequently:true});ctx.drawImage(canvas,0,0);
+ const pixels=ctx.getImageData(0,0,copy.width,copy.height),data=pixels.data;
+ for(let i=0;i<data.length;i+=4){
+  const value=data[i]<185?0:255;data[i]=data[i+1]=data[i+2]=value;
+ }
+ ctx.putImageData(pixels,0,0);return copy;
+}
+function showSuggestion(raw,lines,title='',details={}){
+ const due=details.due||'',type=details.type||'Assignment',subject=suggestedSubject(details.course);
+ const note=subject==='General'?'Choose the subject if the course could not be matched. ':'';
+ $('#scan-result').innerHTML='<form id="scan-form"><label>Task name<input name="title" required maxlength="90" value="'+esc(title.slice(0,90))+'" placeholder="Enter the assignment title"></label><label>Type<select name="type"><option '+(type==='Assignment'?'selected':'')+'>Assignment</option><option '+(type==='Test'?'selected':'')+'>Test</option></select></label><label>Subject<select name="subject">'+[...new Set(['General',...subjects])].map(s=>'<option '+(s===subject?'selected':'')+'>'+esc(s)+'</option>').join('')+'</select></label><label>Due date<input name="due" type="date" required value="'+esc(due)+'"></label><p class="muted scan-review">'+note+'Check all four fields against the screenshot before saving. Dates without a readable year use the next occurrence. Check the year before saving.</p><details><summary>Read extracted text</summary><textarea readonly>'+esc(raw)+'</textarea></details><div class="dialog-actions"><button class="primary" type="submit">Add to planner</button></div></form>';
+}
+function cropHeader(canvas,selection){
+ const first=selection.lines[0],crop=document.createElement('canvas');
+ const x=Math.round(canvas.width*.045),right=Math.min(canvas.width,Math.round(canvas.width*.60));
+ const y=Math.max(0,Math.round(first.y-first.height*4.2));
+ const bottom=Math.max(y+1,Math.round(first.y-first.height*1.9));
+ const w=right-x,h=bottom-y,scale=Math.min(4,1800/w);
+ crop.width=Math.round(w*scale);crop.height=Math.round(h*scale);
+ crop.getContext('2d').drawImage(canvas,x,y,w,h,0,0,crop.width,crop.height);
+ return crop;
 }
 async function readScreenshot(file){
  if(!file||!$('#scan-status')||!$('#modal').open)return;
@@ -318,20 +356,39 @@ async function readScreenshot(file){
     if(refined.data.confidence>=55&&candidate.length>=7&&candidate.length<=120&&candidate.length>=title.length*.8&&!/https?:|classroom\.google/i.test(candidate))title=candidate;
    }catch(err){/* Keep the first readable title if the second pass fails. */}
   }
-  let extraDue='';
-  if(selection&&!dueSuggestion(lines)){
+  let metadata='',course='',due='';
+  if(selection){
+   status.textContent='Checking the task details…';
    try{
+    // English-only recognition is more reliable for small English Classroom labels.
+    if(!/[\u0600-\u06ff]/.test(title))await worker.reinitialize('eng',1);
     const crop=cropMetadata(canvas,selection);
     if(crop){
      await worker.setParameters({tessedit_pageseg_mode:'6'});
      const meta=await worker.recognize(crop);
-     extraDue=metadataDue(meta.data.text);
+     metadata=meta.data.text;
+     await worker.setParameters({tessedit_pageseg_mode:'11'});
+     const second=await worker.recognize(contrastCrop(crop));
+     let firstDate=metadataDue(metadata),secondDate=metadataDue(second.data.text);
+     if(!firstDate&&/\bpoints?\b/i.test(metadata)){
+      const label=metadata.match(/\b(?:dee|dce|duc)\s+([^\n]+)/i);
+      if(label)firstDate=suggestedDate(label[1]);
+     }
+     // Conflicting readings are left for the student to enter.
+     if(firstDate&&secondDate&&firstDate===secondDate)due=firstDate;
+     else if(firstDate&&!secondDate&&/\b(?:due|dee|dce|duc)\b/i.test(metadata))due=firstDate;
+     metadata+='\n'+second.data.text;
     }
-   }catch(err){/* Leave the date empty when it cannot be read. */}
+    await worker.setParameters({tessedit_pageseg_mode:'6'});
+    const header=await worker.recognize(cropHeader(canvas,selection));
+    course=courseFromHeader(header.data.text);
+   }catch(err){/* Keep uncertain fields empty for review. */}
   }
   if(version!==scanVersion||!status.isConnected)return;
-  status.textContent=title?'Review the suggested details below.':'The title was unclear. Enter it manually and check the date.';
-  showSuggestion(raw,lines,title,extraDue);
+  if(!selection)due='';
+  const type=suggestedType(title,metadata);
+  status.textContent=title?'Review the suggested details below.':'The title was unclear. Enter it manually and check the other fields.';
+  showSuggestion(raw,lines,title,{due,type,course});
  }catch(err){if(status.isConnected&&version===scanVersion)status.textContent='Could not read the image. Check your connection and try again.'}
  finally{if(worker){try{await worker.terminate()}catch(err){}}}
 }
