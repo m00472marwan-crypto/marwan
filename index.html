@@ -4,26 +4,26 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#e9eff9"><title>StudyBoard</title>
 <link rel="icon" type="image/svg+xml" href="/icon.svg"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png"><link rel="manifest" href="/manifest.webmanifest">
-<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="redesign.css">
 </head>
 <body>
 <div class="ambient" aria-hidden="true"></div>
-<div class="shell">
-<aside class="sidebar glass"><div class="sidebar-content">
-<a class="brand" href="#home" data-page="home"><span class="logo"><img src="/icon.svg" alt=""></span><span>StudyBoard<small>Marwan's workspace</small></span></a>
-<nav aria-label="Workspace navigation"><span class="nav-indicator" aria-hidden="true"></span>
-<button class="nav selected" data-page="home"><span>◫</span> Home</button>
-<button class="nav" data-page="tasks"><span>☑</span> My tasks</button>
-<button class="nav" data-page="calendar"><span class="nav-icon" aria-hidden="true"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5.5" width="17" height="15" rx="3"/><path d="M7.5 3.5v4M16.5 3.5v4M3.5 10h17"/><path d="M8 14h1M12 14h1M16 14h.5M8 17.5h1M12 17.5h1"/></svg></span> Calendar</button>
-<button class="nav" data-page="focus"><span>◷</span> Focus timer</button>
-</nav>
-<div class="side-heading">SUBJECTS <button id="add-subject" aria-label="Add subject">＋</button></div>
-<div id="subjects"></div>
-<div class="profile"><span class="avatar">M</span><div><strong>Marwan</strong><small>Student workspace</small></div></div>
-</div></aside>
+<div class="app-shell">
+<header class="app-header">
+ <a class="brand" href="#home" data-page="home"><span class="logo"><img src="/icon.svg" alt=""></span><span>StudyBoard<small>Student workspace</small></span></a>
+ <nav class="top-nav glass" aria-label="Workspace navigation" role="tablist">
+  <span class="nav-indicator" aria-hidden="true"></span>
+  <button class="nav selected" role="tab" aria-selected="true" data-page="home">Home</button>
+  <button class="nav" role="tab" aria-selected="false" data-page="tasks">My tasks</button>
+  <button class="nav" role="tab" aria-selected="false" data-page="calendar">Calendar</button>
+  <button class="nav" role="tab" aria-selected="false" data-page="focus">Timer</button>
+  <button class="nav" role="tab" aria-selected="false" data-page="subjects">Subjects</button>
+ </nav>
+ <button class="round glass-button" id="settings" aria-label="Settings">⚙</button>
+</header>
 <main>
-<header class="top"><button class="round" id="sidebar-toggle" aria-label="Toggle sidebar" aria-expanded="true">☰</button><div class="crumb">StudyBoard <span>/</span> <b id="crumb">Overview</b></div><button class="round" id="settings" aria-label="Display settings">⚙</button></header>
-<section id="screen"></section>
+ <div class="workspace-label">StudyBoard <span>/</span> <b id="crumb">Home</b></div>
+ <section id="screen" role="tabpanel"></section>
 </main>
 </div>
 <dialog id="modal"><div id="modal-content"></div></dialog>
