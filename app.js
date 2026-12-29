@@ -4,7 +4,7 @@ const read=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key))??fa
 let tasks=read('marwan-tasks',[]), subjects=read('marwan-subjects',['Mathematics','Science','English','History']);
 let previousNumbers=[];
 let page='home',filter='All',subjectFilter='',month=new Date(),selected='',editing=null;
-let focusMinutes=read('marwan-focus-minutes',25),seconds=focusMinutes*60,running=false,deadline=0,interval=null;
+let focusMinutes=read('marwan-focus-minutes',25),restMinutes=read('studyboard-rest-minutes',5),timerMode='focus',seconds=focusMinutes*60,running=false,deadline=0,interval=null;
 document.documentElement.dataset.theme=read('marwan-theme','light');
 // One saved snapshot keeps the planner and its preferences together.
 const plannerKey='studyboard-planner-v1';
@@ -20,22 +20,23 @@ function writeLocal(key,value){
 }
 function makePlannerState(){
  return {version:1,updatedAt:Math.max(Date.now(),plannerRevision+1),tasks,subjects,
-  theme:document.documentElement.dataset.theme,focusMinutes,sidebar:document.body.classList.contains('sidebar-collapsed')};
+  theme:document.documentElement.dataset.theme,focusMinutes,restMinutes,sidebar:false};
 }
 function writeLegacyState(s){
  writeLocal('marwan-tasks',s.tasks);writeLocal('marwan-subjects',s.subjects);
  if(['light','dark'].includes(s.theme))writeLocal('marwan-theme',s.theme);
  if(Number.isInteger(s.focusMinutes)&&s.focusMinutes>=1&&s.focusMinutes<=180)writeLocal('marwan-focus-minutes',s.focusMinutes);
- writeLocal('marwan-sidebar',!!s.sidebar);
+ writeLocal('studyboard-rest-minutes',restMinutes);
 }
 function applyPlannerState(s){
  if(!validPlannerState(s))return false;
  tasks=s.tasks;subjects=s.subjects;plannerRevision=s.updatedAt;
  if(['light','dark'].includes(s.theme))document.documentElement.dataset.theme=s.theme;
  if(Number.isInteger(s.focusMinutes)&&s.focusMinutes>=1&&s.focusMinutes<=180){
-  focusMinutes=s.focusMinutes;if(!running)seconds=focusMinutes*60;
+  focusMinutes=s.focusMinutes;
  }
- document.body.classList.toggle('sidebar-collapsed',!!s.sidebar);
+ if(Number.isInteger(s.restMinutes)&&s.restMinutes>=1&&s.restMinutes<=60)restMinutes=s.restMinutes;
+ if(!running)seconds=(timerMode==='focus'?focusMinutes:restMinutes)*60;
  const toggle=$('#sidebar-toggle');if(toggle)toggle.setAttribute('aria-expanded',String(!s.sidebar));
  writeLegacyState(s);return true;
 }
@@ -96,8 +97,10 @@ function save(){persistPlanner()}
 let toastHandle;
 function toast(msg){$('#toast').textContent=msg;$('#toast').classList.add('show');clearTimeout(toastHandle);toastHandle=setTimeout(()=>$('#toast').classList.remove('show'),2400)}
 function modal(title,body){$('#modal-content').innerHTML='<div class="dialog-head"><h2>'+esc(title)+'</h2><button type="button" data-close aria-label="Close">×</button></div>'+body;if(!$('#modal').open)$('#modal').showModal()}
-let lastSubjects='';
-function subjectList(){const key=JSON.stringify(subjects);if(key===lastSubjects)return;lastSubjects=key;$('#subjects').innerHTML=subjects.map((s,i)=>'<button class="subject" data-subject="'+i+'"><i class="dot" style="background:'+palette[i%palette.length]+'"></i>'+esc(s)+'</button>').join('')}
+function subjectList(){}
+function subjectsPage(){
+ return heading('Subjects','',false)+'<div class="subject-grid">'+subjects.map((s,i)=>'<button class="card subject-tile" data-subject="'+i+'"><i class="dot" style="background:'+palette[i%palette.length]+'"></i><strong>'+esc(s)+'</strong><small>'+tasks.filter(t=>t.subject===s&&!t.done).length+' open tasks</small></button>').join('')+'<button class="card subject-tile add-subject-tile" data-add-subject>＋ Add subject</button></div>';
+}
 function go(p){page=p;subjectFilter='';selected='';filter='All';render();window.scrollTo({top:0,behavior:'auto'})}
 const taskTypes=['Assignment','Test','Project'];
 function taskType(t){return taskTypes.includes(t?.type)?t.type:(t?.possibleTest?'Test':'Assignment')}
@@ -116,15 +119,62 @@ function home(){let start=dateKey(weekStart()),end=new Date(weekStart());end.set
 function taskPage(){let list=sorted().filter(t=>(filter==='All'||(filter==='Completed'?t.done:!t.done))&&(!subjectFilter||t.subject===subjectFilter)&&(!selected||t.due===selected));return heading(subjectFilter||'My tasks',selected?'Tasks for '+pretty(selected):'Manage your homework and deadlines.')+'<article class="card"><div class="filters">'+['All','Open','Completed'].map(f=>'<button class="secondary '+(filter===f?'active':'')+'" data-filter="'+f+'">'+f+'</button>').join('')+(selected||subjectFilter?'<button class="link" data-clear>Clear selection ×</button>':'')+'</div>'+taskRows(list)+'</article>'}
 function calendar(){let first=new Date(month.getFullYear(),month.getMonth(),1),offset=(first.getDay()+6)%7,count=new Date(month.getFullYear(),month.getMonth()+1,0).getDate();let cells=Array.from({length:offset},()=>'<div></div>');for(let i=1;i<=count;i++){let key=dateKey(new Date(month.getFullYear(),month.getMonth(),i));let n=tasks.filter(t=>t.due===key&&!t.done).length;cells.push('<button class="cell '+(key===today()?'active':'')+'" data-day="'+key+'"><b>'+i+'</b>'+(n?'<small>'+n+' open</small>':'')+'</button>')}return heading('Calendar','Browse deadlines by day.')+'<article class="card"><div class="card-head"><h3>'+first.toLocaleDateString(undefined,{month:'long',year:'numeric'})+'</h3><div class="actions"><button class="secondary" data-month="-1" aria-label="Previous month">‹</button><button class="secondary" data-month="0">Today</button><button class="secondary" data-month="1" aria-label="Next month">›</button></div></div><div class="month-grid">'+['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(d=>'<span class="muted">'+d+'</span>').join('')+cells.join('')+'</div></article>'}
 function timerText(){return String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0')}
-function focusPage(){return heading('Focus timer','',false)+'<article class="card focus-card"><div class="timer" id="timer" aria-live="off">'+timerText()+'</div><div class="actions"><button class="primary" data-timer="toggle">'+(running?'Pause':'Start')+'</button><button class="secondary" data-timer="reset">Reset</button></div><div class="picker-area"><strong>Session length</strong><div class="wheels" id="duration-wheels"></div><small class="muted">Minutes</small></div></article>'}
+function sessionMinutes(){return timerMode==='focus'?focusMinutes:restMinutes}
+function focusPage(){
+ return heading('Focus timer','',false)+'<article class="card focus-card"><div class="session-tabs glass-tabs" role="group" aria-label="Session type"><span class="session-indicator" aria-hidden="true"></span>'+['focus','rest'].map(m=>'<button data-session="'+m+'" aria-pressed="'+(timerMode===m)+'" '+(running?'disabled':'')+'>'+(m==='focus'?'Focus':'Rest')+'</button>').join('')+'</div><div class="timer" id="timer" aria-live="off">'+timerText()+'</div><div class="actions"><button class="primary glass-button" data-timer="toggle">'+(running?'Pause':'Start')+'</button><button class="secondary glass-button" data-timer="reset">Reset</button></div><div class="picker-area"><strong>'+(timerMode==='focus'?'Focus':'Rest')+' length</strong><div class="wheels" id="duration-wheels"></div><small class="muted">Minutes</small></div><div class="notification-settings"><button class="secondary glass-button" data-enable-notifications>'+notificationLabel()+'</button><small class="muted">Alerts work while StudyBoard is open.</small></div></article>';
+}
+function notificationLabel(){
+ if(!('Notification' in window))return 'Notifications unavailable';
+ return Notification.permission==='granted'?'Notifications enabled':Notification.permission==='denied'?'Notifications blocked':'Enable notifications';
+}
+async function enableNotifications(){
+ if(!('Notification' in window)){toast('Notifications are unavailable in this browser');return}
+ if(Notification.permission==='granted'){toast('Notifications are enabled');return}
+ if(Notification.permission==='denied'){toast('Allow notifications in your browser settings');return}
+ try{const permission=await Notification.requestPermission();toast(permission==='granted'?'Notifications enabled':'Notifications were not enabled');if(page==='focus')render()}catch{toast('Notifications are unavailable in this browser')}
+}
+async function notifySession(message){
+ toast(message);
+ if(!('Notification' in window)||Notification.permission!=='granted')return;
+ try{
+  const registration='serviceWorker' in navigator?await navigator.serviceWorker.getRegistration():null;
+  if(registration?.showNotification){await registration.showNotification('StudyBoard',{body:message,icon:'/icon-512.png',tag:'studyboard-timer'});return}
+  new Notification('StudyBoard',{body:message,icon:'/icon-512.png'});
+ }catch{/* The in-app notice remains available. */}
+}
+function changeSession(mode){
+ if(running||!['focus','rest'].includes(mode)||mode===timerMode)return;
+ clearTimeout(wheelCommitTimer);timerMode=mode;seconds=sessionMinutes()*60;render();
+}
 function weekSummary(){
  const start=dateKey(weekStart()),end=new Date(weekStart());end.setDate(end.getDate()+7);
  const list=sorted().filter(t=>!t.done&&t.due>=start&&t.due<dateKey(end));
  return '<div class="week-summary">'+(list.length?list.slice(0,3).map(t=>'<button class="agenda-item" data-edit="'+esc(t.id)+'"><span>'+esc(t.title)+'</span><small>'+pretty(t.due)+'</small></button>').join(''):'<p class="muted">No tasks this week.</p><button class="link" data-add>＋ Add task</button>')+'</div>'
 }
 
-function render(){subjectList();document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('selected',b.dataset.page===page));$('#crumb').textContent=({home:'Home',tasks:'My tasks',calendar:'Calendar',focus:'Focus timer'})[page];$('#screen').innerHTML=({home,tasks:taskPage,calendar,focus:focusPage})[page]();animateNumbers();if(page==='focus')mountWheels();syncNav()}
-function tick(){if(!running)return;seconds=Math.max(0,Math.ceil((deadline-Date.now())/1000));if($('#timer'))rollTimer($('#timer'),timerText());if(!seconds){running=false;clearInterval(interval);toast('Focus session complete');render()}}
+function render(){
+ document.querySelectorAll('.nav').forEach(b=>{const active=b.dataset.page===page;b.classList.toggle('selected',active);b.setAttribute('aria-selected',String(active));b.tabIndex=active?0:-1});
+ $('#crumb').textContent=({home:'Home',tasks:'My tasks',calendar:'Calendar',focus:'Timer',subjects:'Subjects'})[page];
+ $('#screen').innerHTML=({home,tasks:taskPage,calendar,focus:focusPage,subjects:subjectsPage})[page]();
+ animateNumbers();if(page==='focus')mountWheels();syncNav();
+}
+function tick(){
+ if(!running)return;
+ seconds=Math.max(0,Math.ceil((deadline-Date.now())/1000));
+ const timer=$('#timer');if(timer)timer.textContent=timerText();
+ if(!seconds){
+  running=false;clearInterval(interval);
+  const finished=timerMode;timerMode=finished==='focus'?'rest':'focus';seconds=sessionMinutes()*60;
+  notifySession(finished==='focus'?'Focus complete. Time for a rest.':'Rest complete. Ready to focus.');
+  render();
+ }
+}
+function handleTimer(action){
+ if(action==='reset'){running=false;clearInterval(interval);seconds=sessionMinutes()*60}
+ else if(running){tick();running=false;clearInterval(interval)}
+ else{if(!seconds)seconds=sessionMinutes()*60;running=true;deadline=Date.now()+seconds*1000;interval=setInterval(tick,250)}
+ render();
+}
 document.addEventListener('click',e=>{let b=e.target.closest('button,a');if(!b)return;let d=b.dataset;
 if('page'in d){go(d.page);return}
 if('add'in d){addTask(null,selected||today());return}
@@ -137,12 +187,13 @@ if('subject'in d){subjectFilter=subjects[Number(d.subject)];selected='';filter='
 if('day'in d){selected=d.day;subjectFilter='';filter='All';page='tasks';render();return}
 if('filter'in d){filter=d.filter;render();return}
 if('clear'in d){selected='';subjectFilter='';render();return}
-if('month'in d){month=d.month==='0'?new Date():new Date(month.getFullYear(),month.getMonth()+Number(d.month),1);render();return}
-if('timer'in d){if(d.timer==='reset'){running=false;clearInterval(interval);seconds=focusMinutes*60}else if(running){tick();running=false;clearInterval(interval)}else{if(!seconds)seconds=focusMinutes*60;running=true;deadline=Date.now()+seconds*1000;interval=setInterval(tick,1000)}render();return}
+if('month'in d){month=d.month==='0'?new Date():new Date(month.getFullYear(),month.getMonth()+Number(d.month),1);render();if(d.month!=='0')$('.month-grid')?.classList.add(Number(d.month)>0?'step-next':'step-prev');return}
+if('timer'in d){handleTimer(d.timer);return}
+if('session'in d){changeSession(d.session);return}
+if('enableNotifications'in d){enableNotifications();return}
 if('backSettings' in d){openSettings();return}
-if(b.id==='add-subject'||'newSubject' in d){const fromSettings='newSubject' in d;modal('Add subject',(fromSettings?'<button class="link" data-back-settings>← Settings</button>':'')+'<form id="subject-form"><label>Subject name<input name="name" required maxlength="40" placeholder="e.g. Physics"></label><button class="primary">Add subject</button></form>');return}
+if('addSubject' in d||'newSubject' in d){const fromSettings='newSubject' in d;modal('Add subject',(fromSettings?'<button class="link" data-back-settings>← Settings</button>':'')+'<form id="subject-form"><label>Subject name<input name="name" required maxlength="40" placeholder="e.g. Physics"></label><button class="primary">Add subject</button></form>');return}
 if(b.id==='settings'){openSettings();return}
-if(b.id==='sidebar-toggle'){toggleSidebar();return}
 if('themeChoice' in d){setTheme(d.themeChoice);const active=b,pill=$('.theme-indicator');document.querySelectorAll('[data-theme-choice]').forEach(x=>x.setAttribute('aria-pressed',String(x===active)));if(pill){pill.style.width=active.offsetWidth+'px';pill.style.transform='translateX('+active.offsetLeft+'px)'}return}
 
 if(b.id==='delete-task'&&editing){tasks=tasks.filter(t=>t.id!==editing);save();$('#modal').close();render();toast('Task deleted')}
@@ -525,20 +576,14 @@ document.addEventListener('submit',e=>{
 $('#modal').addEventListener('close',()=>{scanVersion++;clearScanPreview()});
 
 function syncNav(){
- const nav=$('nav'),active=nav.querySelector('.selected'),indicator=nav.querySelector('.nav-indicator');
+ const nav=$('.top-nav'),active=nav?.querySelector('.selected'),indicator=nav?.querySelector('.nav-indicator');
  if(!active||!indicator)return;
  indicator.style.transform='translate('+active.offsetLeft+'px,'+active.offsetTop+'px)';
  indicator.style.width=active.offsetWidth+'px';indicator.style.height=active.offsetHeight+'px';
 }
-function toggleSidebar(){
- const collapsed=document.body.classList.toggle('sidebar-collapsed');
- $('#sidebar-toggle').setAttribute('aria-expanded',String(!collapsed));
- persistPlanner();
- requestAnimationFrame(syncNav);
-}
 function setTheme(theme){
  if(!['light','dark'].includes(theme))return;
- document.documentElement.dataset.theme=theme;persistPlanner();
+ document.documentElement.classList.add('theme-switching');document.documentElement.dataset.theme=theme;persistPlanner();requestAnimationFrame(()=>requestAnimationFrame(()=>document.documentElement.classList.remove('theme-switching')));
 }
 function openSettings(){
  modal('Settings','<div class="settings-group"><strong>Appearance</strong><div class="theme-tabs" role="group" aria-label="Theme"><span class="theme-indicator"></span>'+['light','dark'].map(t=>'<button data-theme-choice="'+t+'" aria-pressed="'+(document.documentElement.dataset.theme===t)+'">'+(t==='light'?'Light':'Dark')+'</button>').join('')+'</div></div><div class="settings-group"><strong>Planner</strong><button class="settings-row" data-new-subject>Add subject <span>＋</span></button><button class="settings-row" data-import>Import coursework <span>→</span></button></div><div class="settings-group"><strong>Saved data</strong><p class="muted">Changes are saved on this browser or Dock app. Use a backup to move them to another one.</p><button class="settings-row" data-export-planner>Export backup <span>↓</span></button><button class="settings-row" data-restore-planner>Restore backup <span>↑</span></button></div><div class="dialog-actions"><button class="primary" data-close>Done</button></div>');
@@ -574,16 +619,13 @@ document.addEventListener('submit',async e=>{
   modal('Review backup','<p>This backup contains '+s.tasks.length+' tasks and '+s.subjects.length+' subjects. Restoring will replace the current planner.</p><div class="dialog-actions"><button class="secondary" data-back-settings>Cancel</button><button class="primary" data-confirm-planner-restore>Restore backup</button></div>');
  }catch{toast('This is not a valid StudyBoard backup.')}
 });
-if(read('marwan-sidebar',false)){document.body.classList.add('sidebar-collapsed');$('#sidebar-toggle').setAttribute('aria-expanded','false')}
 window.addEventListener('resize',syncNav);
 requestAnimationFrame(syncNav);
-document.addEventListener('transitionend',e=>{if(e.target.classList.contains('sidebar'))syncNav()});
-
 let wheelCommitTimer;
 function mountWheels(){
  const root=$('#duration-wheels');if(!root)return;
  root.innerHTML='<span class="wheel-band" aria-hidden="true"></span>';
- const digits=String(focusMinutes).padStart(3,'0');
+ const digits=String(sessionMinutes()).padStart(3,'0');
  ['Hundreds','Tens','Ones'].forEach((name,i)=>{
   const w=document.createElement('div');w.className='wheel';w.tabIndex=0;w.setAttribute('role','listbox');w.setAttribute('aria-label',name);
   for(let n=0;n<10;n++){
@@ -611,26 +653,62 @@ function paintWheel(w){
 function commitWheels(){
  const wheels=[...document.querySelectorAll('#duration-wheels .wheel')];if(wheels.length!==3)return;
  const value=wheels.reduce((n,w)=>n*10+Math.max(0,Math.min(9,Math.round(w.scrollTop/40))),0);
- const bounded=Math.max(1,Math.min(180,value));
+ const bounded=Math.max(1,Math.min(timerMode==='focus'?180:60,value));
  if(value!==bounded){String(bounded).padStart(3,'0').split('').forEach((d,i)=>{wheels[i].scrollTop=Number(d)*40;paintWheel(wheels[i])})}
- if(bounded===focusMinutes)return;
- focusMinutes=bounded;persistPlanner();
+ if(bounded===sessionMinutes())return;
+ if(timerMode==='focus')focusMinutes=bounded;else restMinutes=bounded;persistPlanner();
  running=false;clearInterval(interval);seconds=bounded*60;
- const timer=$('#timer');if(timer)rollTimer(timer,timerText());
+ const timer=$('#timer');if(timer)timer.textContent=timerText();
  const toggle=$('[data-timer="toggle"]');if(toggle)toggle.textContent='Start';
-}
-function rollTimer(el,next){
- const prev=el.dataset.value||el.textContent;el.dataset.value=next;
- if(prev===next)return;
- el.setAttribute('aria-label',next);el.replaceChildren();
- const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
- [...next].forEach((ch,i)=>{
-  const slot=document.createElement('span');slot.className='reel-slot';
-  if(ch===':'||reduced||prev[i]===ch){slot.textContent=ch;el.append(slot);return}
-  const from=Number(prev[i])||0,to=Number(ch),steps=(to-from+10)%10;
-  slot.textContent=ch;el.append(slot);
-  if(steps)slot.animate([{transform:'translateY(0.35em) scale(.94)',opacity:.25,filter:'none'},{transform:'translateY(-.125em) scale(1.03)',opacity:1,filter:'none',offset:.6},{transform:'none',opacity:1,filter:'none'}],{duration:Math.min(steps*130,650)+740,delay:i*90,easing:'cubic-bezier(.35,-.02,.43,1)'});
- });
 }
 
 recoverPlanner();
+
+if('serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('/sw.js').catch(()=>{})}
+
+// Keyboard and pointer navigation for the sliding glass tabs.
+const topNav=$('.top-nav');
+let navDrag=null,skipNavClick=false;
+topNav.addEventListener('keydown',e=>{
+ if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
+ const tabs=[...topNav.querySelectorAll('.nav')],i=tabs.indexOf(document.activeElement);
+ if(i<0)return;e.preventDefault();
+ const n=e.key==='Home'?0:e.key==='End'?tabs.length-1:(i+(e.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;
+ tabs[n].focus();go(tabs[n].dataset.page);
+});
+topNav.addEventListener('pointerdown',e=>{
+ if(e.button!==0)return;
+ const tab=e.target.closest('.nav');if(!tab)return;
+ navDrag={id:e.pointerId,x:e.clientX,lastX:e.clientX,time:e.timeStamp,velocity:0,active:false};
+});
+topNav.addEventListener('pointermove',e=>{
+ const d=navDrag;if(!d||d.id!==e.pointerId)return;
+ const dx=e.clientX-d.x;if(!d.active&&Math.abs(dx)<7)return;
+ if(!d.active){d.active=true;topNav.setPointerCapture(e.pointerId);topNav.classList.add('is-dragging')}
+ d.velocity=(e.clientX-d.lastX)/Math.max(1,e.timeStamp-d.time);d.lastX=e.clientX;d.time=e.timeStamp;
+ const rect=topNav.getBoundingClientRect(),active=topNav.querySelector('.selected'),pill=topNav.querySelector('.nav-indicator');
+ const raw=active.offsetLeft+dx,min=4,max=topNav.clientWidth-active.offsetWidth-4;
+ const clamped=Math.max(min,Math.min(max,raw)),extra=raw-clamped;
+ const x=clamped+extra/(1+Math.abs(extra)/45);
+ pill.style.transform='translate('+x+'px,'+active.offsetTop+'px)';
+});
+function finishNavDrag(e){
+ const d=navDrag;if(!d||d.id!==e.pointerId)return;navDrag=null;
+ if(!d.active)return;
+ skipNavClick=true;setTimeout(()=>skipNavClick=false,0);
+ const pill=topNav.querySelector('.nav-indicator'),before=getComputedStyle(pill).transform;
+ const tabs=[...topNav.querySelectorAll('.nav')],rect=topNav.getBoundingClientRect();
+ const x=e.clientX-rect.left;
+ const nearest=tabs.reduce((a,b)=>Math.abs(b.offsetLeft+b.offsetWidth/2-x)<Math.abs(a.offsetLeft+a.offsetWidth/2-x)?b:a);
+ topNav.classList.remove('is-dragging');
+ if(e.type!=='pointercancel')go(nearest.dataset.page);else syncNav();
+ if(!reducedMotion.matches){
+  const active=topNav.querySelector('.selected');
+  const end='translate('+active.offsetLeft+'px,'+active.offsetTop+'px)';
+  const overshoot=Math.max(-12,Math.min(12,d.velocity*8));
+  pill.animate([{transform:before},{transform:end,offset:.72},{transform:end+' translateX('+overshoot+'px)',offset:.85},{transform:end}],{duration:500,easing:'cubic-bezier(.2,.7,.2,1)'});
+ }
+}
+topNav.addEventListener('pointerup',finishNavDrag);
+topNav.addEventListener('pointercancel',finishNavDrag);
+topNav.addEventListener('click',e=>{if(skipNavClick){e.preventDefault();e.stopPropagation()}},true);
