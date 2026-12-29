@@ -15,8 +15,9 @@ function save(){localStorage.setItem('marwan-tasks',JSON.stringify(tasks));local
 let toastHandle;
 function toast(msg){$('#toast').textContent=msg;$('#toast').classList.add('show');clearTimeout(toastHandle);toastHandle=setTimeout(()=>$('#toast').classList.remove('show'),2400)}
 function modal(title,body){$('#modal-content').innerHTML='<div class="dialog-head"><h2>'+esc(title)+'</h2><button type="button" data-close aria-label="Close">×</button></div>'+body;if(!$('#modal').open)$('#modal').showModal()}
-function subjectList(){$('#subjects').innerHTML=subjects.map((s,i)=>'<button class="subject" data-subject="'+i+'"><i class="dot" style="background:'+palette[i%palette.length]+'"></i>'+esc(s)+'</button>').join('')}
-function go(p){page=p;subjectFilter='';selected='';filter='All';render();window.scrollTo({top:0,behavior:'smooth'})}
+let lastSubjects='';
+function subjectList(){const key=JSON.stringify(subjects);if(key===lastSubjects)return;lastSubjects=key;$('#subjects').innerHTML=subjects.map((s,i)=>'<button class="subject" data-subject="'+i+'"><i class="dot" style="background:'+palette[i%palette.length]+'"></i>'+esc(s)+'</button>').join('')}
+function go(p){page=p;subjectFilter='';selected='';filter='All';render();window.scrollTo({top:0,behavior:'auto'})}
 function addTask(id=null,date=today()){editing=id;const t=tasks.find(x=>x.id===id);modal(t?'Edit task':'Add a task','<form id="task-form"><label>Task name<input name="title" required maxlength="90" value="'+esc(t?.title||'')+'" placeholder="e.g. Review biology notes"></label><label>Subject<select name="subject">'+[...new Set([...subjects,'General',...(t?[t.subject]:[])])].map(s=>'<option '+((t?.subject||subjects[0])===s?'selected':'')+'>'+esc(s)+'</option>').join('')+'</select></label><label>Due date<input type="date" name="due" required value="'+esc(t?.due||date)+'"></label><button class="primary" type="submit">'+(t?'Save changes':'Add task')+'</button>'+(t?'<button type="button" class="secondary" id="delete-task">Delete task</button>':'')+'</form>')}
 function taskRow(t){return '<div class="task '+(t.done?'finished':'')+'"><button class="check '+(t.done?'done':'')+'" data-toggle="'+esc(t.id)+'" aria-label="'+(t.done?'Mark incomplete':'Complete task')+'">'+(t.done?'✓':'')+'</button><div class="task-info"><strong>'+esc(t.title)+'</strong><small>'+esc(t.subject)+(t.possibleTest?' · Possible test':'')+' · '+pretty(t.due)+'</small></div><button class="edit" data-edit="'+esc(t.id)+'" aria-label="Edit '+esc(t.title)+'">Edit</button></div>'}
 function taskRows(list){return list.length?list.map(taskRow).join(''):'<div class="empty">No tasks here yet. Add one to get started.</div>'}
@@ -50,7 +51,7 @@ if('day'in d){selected=d.day;subjectFilter='';filter='All';page='tasks';render()
 if('filter'in d){filter=d.filter;render();return}
 if('clear'in d){selected='';subjectFilter='';render();return}
 if('month'in d){month=d.month==='0'?new Date():new Date(month.getFullYear(),month.getMonth()+Number(d.month),1);render();return}
-if('timer'in d){if(d.timer==='reset'){running=false;clearInterval(interval);seconds=focusMinutes*60}else if(running){tick();running=false;clearInterval(interval)}else{if(!seconds)seconds=focusMinutes*60;running=true;deadline=Date.now()+seconds*1000;interval=setInterval(tick,250)}render();return}
+if('timer'in d){if(d.timer==='reset'){running=false;clearInterval(interval);seconds=focusMinutes*60}else if(running){tick();running=false;clearInterval(interval)}else{if(!seconds)seconds=focusMinutes*60;running=true;deadline=Date.now()+seconds*1000;interval=setInterval(tick,1000)}render();return}
 if('backSettings' in d){openSettings();return}
 if(b.id==='add-subject'||'newSubject' in d){const fromSettings='newSubject' in d;modal('Add subject',(fromSettings?'<button class="link" data-back-settings>← Settings</button>':'')+'<form id="subject-form"><label>Subject name<input name="name" required maxlength="40" placeholder="e.g. Physics"></label><button class="primary">Add subject</button></form>');return}
 if(b.id==='settings'){openSettings();return}
@@ -68,6 +69,7 @@ function animateNumbers(){
  nodes.forEach((el,index)=>{
   const next=el.textContent,prev=previousNumbers[index]||'';
   let same=0;while(same<prev.length&&same<next.length&&prev[same]===next[same])same++;
+  if(next===prev){el.textContent=next;return}
   el.textContent='';
   [...next].forEach((ch,i)=>{
    const fresh=document.createElement('span');fresh.className='p9-char';fresh.textContent=ch;
@@ -78,7 +80,7 @@ function animateNumbers(){
    if(oldCh&&/\d/.test(oldCh)){const old=document.createElement('span');old.className='p9-old';old.textContent=oldCh;old.setAttribute('aria-hidden','true');slot.append(old)}
    slot.append(fresh);el.append(slot)
   });
-  void el.offsetHeight;el.classList.add('is-animating');previousNumbers[index]=next;
+  el.classList.add('is-animating');previousNumbers[index]=next;
  });
 }
 document.addEventListener('change',e=>{
@@ -90,18 +92,35 @@ document.addEventListener('change',e=>{
   localStorage.setItem('marwan-focus-minutes',JSON.stringify(n));render();
  }
 });
+// Update the decorative tilt at most once per frame and only for a mouse.
+let tiltFrame=0,tiltPending=null;
+const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
+const finePointer=matchMedia('(pointer: fine)');
 document.addEventListener('pointermove',e=>{
- const stage=e.target.closest('.tilt-stage');if(!stage||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
- if(e.pointerType!=='mouse'&&!e.buttons)return;
- const r=stage.getBoundingClientRect(),x=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),y=Math.max(0,Math.min(1,(e.clientY-r.top)/r.height));
- const card=stage.querySelector('.tilt-card');stage.classList.add('is-tilting');
- card.style.setProperty('--rx',((.5-y)*40)+'deg');card.style.setProperty('--ry',((x-.5)*40)+'deg');
- card.style.setProperty('--gx',x*100+'%');card.style.setProperty('--gy',y*100+'%');
+ const stage=e.target.closest('.tilt-stage');
+ if(!stage||e.pointerType!=='mouse'||!finePointer.matches||reducedMotion.matches)return;
+ tiltPending={stage,x:e.clientX,y:e.clientY};
+ if(tiltFrame)return;
+ tiltFrame=requestAnimationFrame(()=>{
+  tiltFrame=0;const pending=tiltPending;tiltPending=null;
+  if(!pending||!pending.stage.isConnected)return;
+  const {stage,x:cx,y:cy}=pending,r=stage.getBoundingClientRect();
+  if(!r.width||!r.height)return;
+  const x=Math.max(0,Math.min(1,(cx-r.left)/r.width)),y=Math.max(0,Math.min(1,(cy-r.top)/r.height));
+  const card=stage.querySelector('.tilt-card');stage.classList.add('is-tilting');
+  card.style.setProperty('--rx',((.5-y)*16)+'deg');card.style.setProperty('--ry',((x-.5)*16)+'deg');
+ });
 });
-function resetTilt(stage){if(!stage)return;stage.classList.remove('is-tilting');const card=stage.querySelector('.tilt-card');if(card){card.style.setProperty('--rx','0deg');card.style.setProperty('--ry','0deg')}}
+function resetTilt(stage){
+ if(!stage)return;
+ if(tiltPending?.stage===stage)tiltPending=null;
+ stage.classList.remove('is-tilting');const card=stage.querySelector('.tilt-card');
+ if(card){card.style.setProperty('--rx','0deg');card.style.setProperty('--ry','0deg')}
+}
 document.addEventListener('pointerout',e=>{const stage=e.target.closest('.tilt-stage');if(stage&&!stage.contains(e.relatedTarget))resetTilt(stage)});
 document.addEventListener('pointerup',e=>{if(e.pointerType!=='mouse')resetTilt(e.target.closest('.tilt-stage'))});
 document.addEventListener('pointercancel',e=>resetTilt(e.target.closest('.tilt-stage')));
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&running)tick()});
 
 function openImport(){
  modal('Import Classroom assignments','<p class="muted">Paste a Classroom coursework JSON export or an array of assignments. Dates and titles are imported into this browser.</p><form id="import-form"><label>Assignment JSON<textarea name="json" required placeholder=\'{"courseWork":[{"title":"Chapter test","dueDate":{"year":2027,"month":1,"day":12}}]}\'></textarea></label><p class="muted">Titles containing exam, test, quiz or assessment are marked as possible tests.</p><button class="primary">Import assignments</button></form>');
@@ -262,6 +281,6 @@ function rollTimer(el,next){
   if(ch===':'||reduced||prev[i]===ch){slot.textContent=ch;el.append(slot);return}
   const from=Number(prev[i])||0,to=Number(ch),steps=(to-from+10)%10;
   slot.textContent=ch;el.append(slot);
-  if(steps)slot.animate([{transform:'translateY(0.35em) scale(.94)',opacity:.25,filter:'blur(2px)'},{transform:'translateY(-.125em) scale(1.03)',opacity:1,filter:'none',offset:.6},{transform:'none',opacity:1,filter:'none'}],{duration:Math.min(steps*130,650)+740,delay:i*90,easing:'cubic-bezier(.35,-.02,.43,1)'});
+  if(steps)slot.animate([{transform:'translateY(0.35em) scale(.94)',opacity:.25,filter:'none'},{transform:'translateY(-.125em) scale(1.03)',opacity:1,filter:'none',offset:.6},{transform:'none',opacity:1,filter:'none'}],{duration:Math.min(steps*130,650)+740,delay:i*90,easing:'cubic-bezier(.35,-.02,.43,1)'});
  });
 }

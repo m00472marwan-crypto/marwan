@@ -121,3 +121,21 @@ html[data-theme="dark"] .nav-indicator{background:#354e70;border-color:#6985aa}
 .tilt-content i:after{content:'';display:block;width:32%;height:100%;background:#547db6;border-radius:inherit}
 @media(max-width:680px){.tilt-stage{width:28%;height:52%;right:3%;top:23%}.tilt-content{padding:8px;gap:5px}.tilt-content>span{font-size:7px;letter-spacing:.4px}.tilt-content strong{font-size:20px}.hero-copy{max-width:64%}}
 .logo{overflow:hidden;background:transparent;border:0}.logo img{display:block;width:100%;height:100%}
+
+/* Keep the glass surface, without repeatedly blurring everything behind it. */
+.glass,.card{backdrop-filter:none;-webkit-backdrop-filter:none}
+.glass,.card{background-color:var(--glass)}
+dialog,dialog::backdrop{backdrop-filter:none;-webkit-backdrop-filter:none}
+.p15-shimmer:after{animation-iteration-count:1}
+.tilt-card:after{display:none}
+.tilt-card,.tilt-stage.is-tilting .tilt-card{transition:transform 180ms ease-out}
+.p18-line{animation-duration:220ms}
+@keyframes reveal-line{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@keyframes p9-pop-in{from{transform:translateY(.22em) scale(.94);opacity:.4;filter:none}to{transform:none;opacity:1;filter:none}}
+@keyframes p9-pop-out{from{opacity:1;transform:none;filter:none}to{opacity:0;transform:translateY(-.2em);filter:none}}
+@media(hover:none),(pointer:coarse),(prefers-reduced-motion:reduce){
+ .tilt-card{transform:none!important}
+}
+@media(prefers-reduced-motion:reduce){
+ .p15-shimmer:after{animation:none!important}
+}
