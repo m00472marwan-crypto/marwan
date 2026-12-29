@@ -1,0 +1,23 @@
+{
+  "name": "@m00472marwan-crypto/studyboard",
+  "version": "1.0.0",
+  "description": "A responsive student planner for assignments and focus sessions.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/m00472marwan-crypto/marwan.git"
+  },
+  "license": "UNLICENSED",
+  "files": [
+    "index.html",
+    "styles.css",
+    "app.js",
+    "icon.svg",
+    "icon-512.png",
+    "apple-touch-icon.png",
+    "favicon-32.png",
+    "manifest.webmanifest"
+  ],
+  "scripts": {
+    "start": "python3 -m http.server 8000"
+  }
+}
